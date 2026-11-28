@@ -167,3 +167,15 @@ describe('later days', () => {
     expect(tasks(layoutDay(s, fc, addDays(MON, 1), NOW)).some((i) => i.must === 'danger')).toBe(true);
   });
 });
+
+describe('labels', () => {
+  it('a saved plan\'s blocks are named from where the task stands now', () => {
+    const s = fresh(), now = at('2026-11-09T10:00:00');
+    s.missions.find((m) => m.id === 'exam-steps')!.labels = Array.from({ length: 23 }, (_, i) => `Part ${Math.floor(i / 2) + 1}|half ${(i % 2) + 1}`);
+    s.days[MON] = { morningEnd: at('2026-11-09T08:50:00') };
+    s.days[MON].plan = { sig: planSig(s, MON), items: [{ key: 'm:exam-steps:1', missionId: 'exam-steps', start: 900, end: 930, title: 'exam-steps', sub: 'stale', units: 1 }] };
+    s.updatedAt = ++n;
+    const it = tasks(plan(s, MON, now)).find((i) => i.missionId === 'exam-steps')!;
+    expect(it.sub).toContain('Part 6');
+  });
+});

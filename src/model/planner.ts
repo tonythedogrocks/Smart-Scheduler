@@ -421,11 +421,26 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       used.set(m.id, m.rotation?.length ? 1 : run.units);
     }
   }
+  /** Name each task's unfinished blocks in time order from where the task stands now (blocks land out of
+   *  order, and what's done since a plan was made moves every later block's label on). */
+  const rename = (pre0: Map<string, number>) => {
+    for (const id of new Set(items.filter((x) => x.missionId && !x.done).map((x) => x.missionId!))) {
+      const m = byId.get(id);
+      if (!m || !((m.kind === 'work' && (m.labels?.length || m.unitName)) || m.rotation?.length)) continue;
+      let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre0.get(id) || 0) * (m.rotation?.length ? 0 : 1);
+      for (const it of items.filter((x) => x.missionId === id && !x.done && !x.running && x.units && x.step === undefined).sort((x, y) => x.start - y.start)) {
+        it.sub = label(m, it.min || 0, it.units!, skip);
+        if (m.rotation?.length) it.detail = detailOf(s, m, skip);
+        skip += m.rotation?.length ? 1 : it.units!;
+      }
+    }
+  };
   // the plan made earlier today stands until something it depends on changes
   const saved = isToday ? s.days[date]?.plan : undefined;
   if (saved && saved.sig === planSig(s, date)) {
     const gone = (id: string) => { const m = byId.get(id); return !m || m.archived || (m.kind === 'work' && (m.unitsLeft ?? 0) <= 0); };
     for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(fc.must[p.missionId] ? { must: fc.must[p.missionId].kind } : {}) });
+    rename(new Map());
     return finish(items, isToday, nowMin);
   }
 
@@ -610,17 +625,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       if (!placed) break;
     }
   }
-  // blocks land out of order (best times), so name each task's blocks in time order
-  for (const id of used.keys()) {
-    const m = byId.get(id);
-    if (!m || !((m.kind === 'work' && (m.labels?.length || m.unitName)) || m.rotation?.length)) continue;
-    let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre.get(id) || 0) * (m.rotation?.length ? 0 : 1);
-    for (const it of items.filter((x) => x.missionId === id && !x.done && !x.running && x.units && x.step === undefined).sort((x, y) => x.start - y.start)) {
-      it.sub = label(m, it.min || 0, it.units!, skip);
-      if (m.rotation?.length) it.detail = detailOf(s, m, skip);
-      skip += m.rotation?.length ? 1 : it.units!;
-    }
-  }
+  rename(pre);
   return finish(items, isToday, nowMin);
 
   /** Chores with steps: each step needs him home; the time between steps is free. */

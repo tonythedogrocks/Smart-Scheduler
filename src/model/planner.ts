@@ -40,8 +40,8 @@ export interface Forecast {
 }
 
 /** The ranking, most important first. */
-const R = { final: 1, due: 2, core: 3, danger: 4, deadline: 5, floor: 6, big: 7, ahead: 8, minor: 9, extra: 10 };
-const WEIGHT = [0, 100, 95, 90, 80, 60, 50, 30, 15, 8, 2];
+const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, deadline: 6, floor: 7, big: 8, ahead: 9, minor: 10, extra: 11 };
+const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 15, 8, 2];
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const round5 = (x: number) => Math.ceil(x / 5) * 5;
 export const GRACE = 5;
@@ -470,7 +470,8 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
   if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
-    if (isFloor(m)) { if (m.core) add(m, R.core, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
+    if (m.fitness) add(m, R.fit, 1, unit(m));
+    else if (isFloor(m)) { if (m.core) add(m, R.core, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }
   for (const m of s.missions) if (m.errand && !m.archived && unitsLeftNow(m) > 0 && (!m.onDate || m.onDate === date) && (!m.notBefore || date >= m.notBefore)) add(m, m.onDate ? R.due : R.minor, unitsLeftNow(m), unitsLeftNow(m) * unit(m) + 2 * (m.travel || 0));
@@ -517,8 +518,8 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
       const len = m.kind === 'work' ? units * u1 : Math.max(Math.min(u1, capOf(m)), Math.round(min / 5) * 5);
-      if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, isBig(m) ? R.big : R.minor, 1, len / n); }
-      else add(m, isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0));
+      if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, 1, len / n); }
+      else add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0));
     }
     if (!isExercise(m)) extra.push(m);
   }

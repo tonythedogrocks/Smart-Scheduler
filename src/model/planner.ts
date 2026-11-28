@@ -538,9 +538,21 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     used.set(m.id, skip + (m.rotation?.length ? 1 : units));
     items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(row === R.final || row === R.danger ? { must: fc.must[m.id]?.kind ?? 'danger' } : {}) });
   };
+  const L0 = Object.assign((m: Mission) => { const L = limits(m); return { ...L, forbid: [...L.forbid, ...L0.extra] }; }, { extra: [] as [number, number][] });
   /** Best start for a task, or null. Scored by how often this kind of work gets done then. */
-  const best = (m: Mission, len: number, row: number) => {
-    const L = limits(m);
+  const best = (m: Mission, len: number, row: number, keepRoom = true): { a: number; sc: number } | null => {
+    // a routine that another of today's routines has to follow (stretch before strength) goes where that one fits right after it,
+    // with that one's own limits (its wait after a meal) met too
+    const after = keepRoom && m.kind === 'habit' ? needs.filter((n) => n.missionId !== m.id && byId.get(n.missionId)?.kind === 'habit' && allDeps(n.missionId).has(m.id) && !items.some((i) => i.missionId === n.missionId)) : [];
+    if (after.length) {
+      const extra = after.reduce((x, n) => x + n.min, 0);
+      const fb = after.flatMap((n) => limits(byId.get(n.missionId)!).forbid).map(([f0, f1]) => [f0 - len, f1 - len] as [number, number]);
+      L0.extra = fb;
+      const got = best(m, len + extra, row, false);
+      L0.extra = [];
+      if (got) return got;
+    }
+    const L = L0(m);
     const urgent = (row === R.final || row === R.danger || row === R.deadline) && (!!fc.must[m.id] || [...allDeps(m.id)].length === 0 && needs.some((n) => n.missionId !== m.id && allDeps(n.missionId).has(m.id)));
     const ex = explore.get(m.id);
     let top: { a: number; sc: number } | null = null;

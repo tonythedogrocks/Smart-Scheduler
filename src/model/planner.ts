@@ -427,7 +427,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     for (const id of new Set(items.filter((x) => x.missionId && !x.done).map((x) => x.missionId!))) {
       const m = byId.get(id);
       if (!m || !((m.kind === 'work' && (m.labels?.length || m.unitName)) || m.rotation?.length)) continue;
-      let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre0.get(id) || 0) * (m.rotation?.length ? 0 : 1);
+      let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre0.get(id) || 0);
       for (const it of items.filter((x) => x.missionId === id && !x.done && !x.running && x.units && x.step === undefined).sort((x, y) => x.start - y.start)) {
         it.sub = label(m, it.min || 0, it.units!, skip);
         if (m.rotation?.length) it.detail = detailOf(s, m, skip);
@@ -450,6 +450,13 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
   const exCap = exerciseCeiling(s, today).cap;
   const ws = weekStart(date);
   const weekDone = (ids: string[]) => s.logs.filter((l) => ids.includes(l.missionId) && l.date >= ws && l.date < addDays(ws, 7) && l.end > 0 && (l.date < today || isToday)).reduce((a, l) => a + logMin(l), 0);
+  /** The days of a week a session goal's sessions fall on, spread evenly over the non-rest days. */
+  const sessionDays = (m: Mission, target: number, w: string) => {
+    const wd: string[] = []; for (let d = w; weekStart(d) === w; d = addDays(d, 1)) if (!isSabbath(s, d)) wd.push(d);
+    const n = wd.length, S = Math.max(1, Math.round(target / m.minutes)); // sessions as planned (not as timed)
+    return wd.filter((_, q) => Math.floor(((q + 1) * S) / n) - Math.floor((q * S) / n) > 0);
+  };
+  const sessionDue = (m: Mission, target: number, w: string, d: string) => sessionDays(m, target, w).includes(d);
   const daysLeftInWeek = () => { let n = 0; for (let d = date; weekStart(d) === ws; d = addDays(d, 1)) if (!isSabbath(s, d)) n++; return Math.max(1, n); };
   // what earlier days of the plan already cover (for days after today)
   const pre = new Map<string, number>();
@@ -499,6 +506,14 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     let min = Math.min(capOf(m) - todayDone, Math.max(0, target - weekDone(counted.length ? counted : [m.id])) / daysLeftInWeek());
     if (isExercise(m)) min = Math.min(min, Math.max(0, exCap - exerciseMinWeek(s, ws)) / daysLeftInWeek());
     const u1 = unit(m);
+    // a session-based goal whose daily share is less than one session (3 workouts a week): whole sessions, spread evenly
+    // over the week's days; today also makes up any that fell behind
+    if (isExercise(m) && m.kind !== 'work' && target > 0 && target < 7 * m.minutes) {
+      const p = sessionDays(m, target, ws).indexOf(date);
+      const left = Math.round(target / m.minutes) - s.logs.filter((l) => l.missionId === m.id && l.done && l.date >= ws && l.date < addDays(ws, 7)).length;
+      const ahead = sessionDays(m, target, ws).filter((d) => d > date).length;
+      min = !todayDone && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead)) ? u1 : 0;
+    }
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
       const len = m.kind === 'work' ? units * u1 : Math.max(Math.min(u1, capOf(m)), Math.round(min / 5) * 5);
@@ -606,6 +621,8 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       let placed = false;
       for (const m of order) {
         if (unplaced.has(m.id) || (m.skipOn || []).includes(date)) continue;
+        // getting further ahead on a deadline only happens on the day itself (later days would repeat it)
+        if (!isToday && m.kind === 'work' && !isBig(m)) continue;
         const have = items.filter((i) => i.missionId === m.id && !i.done).reduce((a, i) => a + (i.end - i.start), 0) + s.logs.filter((l) => l.missionId === m.id && l.date === date && l.end > 0).reduce((a, l) => a + logMin(l), 0);
         const room = capOf(m) - have;
         const u1 = unit(m);
@@ -624,6 +641,15 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       }
       if (!placed) break;
     }
+  }
+  // later days: a rotation picks up after the sessions planned on the days before
+  if (!isToday) for (const m of s.missions) if (m.rotation?.length && !m.archived && m.kind !== 'work') {
+    let k = 0;
+    for (let d = today; d < date; d = addDays(d, 1)) {
+      const tgt = isBig(m) ? weeklyTarget(s, m, d, exCap) : m.weeklyMin || 0;
+      if (isExercise(m) && tgt > 0 && tgt < 7 * m.minutes && sessionDue(m, tgt, weekStart(d), d) && !(d === today && s.logs.some((l) => l.missionId === m.id && l.date === d && l.done))) k++;
+    }
+    pre.set(m.id, k);
   }
   rename(pre);
   return finish(items, isToday, nowMin);

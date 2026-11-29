@@ -57,7 +57,7 @@ export function wakeFor(s: State, date: string, withLate = true): number {
   const ev = eventsOn(s, date).find((e) => e.start - e.travel >= 240);
   const late = withLate ? s.days[date]?.lateBy || 0 : 0; // what-if only: getting up this many minutes late
   if (!ev) return s.settings.wake + late;
-  return Math.min(s.settings.wake, ev.start - ev.travel - s.settings.morningMin) + late;
+  return Math.min(s.settings.wake, ev.start - ev.travel - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
 }
 
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
@@ -77,9 +77,11 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const off = prep - (s.days[date]?.offDutyMin ?? st.offDutyMin);
   // Planned length; on the day it lasts until he taps Done (see layoutDay).
   const mEnd = s.days[date]?.morningEnd;
-  const morningEnd = mEnd && dateOf(mEnd) === date ? Math.max(wake + 1, minsOf(mEnd)) : wake + st.morningMin;
+  // things done as part of the morning routine on their days (e.g. measuring before breakfast) make it longer
+  const addOns = morningAddOns(s, date);
+  const morningEnd = mEnd && dateOf(mEnd) === date ? Math.max(wake + 1, minsOf(mEnd)) : wake + st.morningMin + addOns.reduce((x, m) => x + m.minutes, 0);
   const busy: [number, number][] = [[wake, morningEnd]];
-  out.push({ key: 'f:morning', start: wake, end: morningEnd, title: 'Awake, ready, breakfast', kind: 'routine', blocking: true });
+  out.push({ key: 'f:morning', start: wake, end: morningEnd, title: 'Awake, ready, breakfast', sub: addOns.length ? `Before breakfast: ${addOns.map((m) => m.title).join(', ')}` : undefined, kind: 'routine', blocking: true });
   for (const e0 of eventsOn(s, date)) {
     // open-ended: runs to bedtime until he taps I'm back; then it ended a trip home before that
     const ba = e0.untilBack ? s.days[date]?.backAt : undefined;
@@ -179,6 +181,12 @@ export function fixedBlocks(s: State, date: string): Block[] {
 }
 
 /** Free intervals between the morning routine and Off Duty. */
+/** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */
+export function morningAddOns(s: State, date: string) {
+  return s.missions.filter((m) => m.inMorning && !m.archived && (!m.notBefore || date >= m.notBefore)
+    && (!m.everyDays || !m.notBefore || Math.round((parseD(date).getTime() - parseD(m.notBefore).getTime()) / 86400000) % m.everyDays === 0));
+}
+
 export function freeSlots(blocks: Block[], from: number): [number, number][] {
   const off = blocks.find((b) => b.kind === 'offduty')!;
   const morning = blocks.find((b) => b.key === 'f:morning')!;

@@ -87,7 +87,7 @@ const isFloor = (m: Mission) => m.kind === 'habit' && !m.notFloor && m.minLevel 
 /** Habits due on a date (cadence and weekdays), floor or not. */
 export function habitsDue(s: State, date: string, last?: Map<string, string | null>): Mission[] {
   return s.missions.filter((m) => {
-    if (m.kind !== 'habit' || m.archived) return false;
+    if (m.kind !== 'habit' || m.archived || m.inMorning) return false;
     if (m.notBefore && date < m.notBefore) return false;
     if (m.days && !m.days.includes(weekday(date))) return false;
     if (m.everyDays && m.everyDays > 1) { const ld = last ? last.get(m.id) ?? null : lastDone(s, m.id, date); if (ld && diffDays(ld, date) < m.everyDays) return false; }

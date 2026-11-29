@@ -47,6 +47,7 @@ export interface Mission {
   days?: number[];         // habit: only on these weekdays
   rotation?: { title: string; detail: string }[]; // practice: sessions done in turn (A, B, C...)
   notFloor?: boolean;      // habit that isn't part of the day's floor
+  inMorning?: boolean;     // done inside the morning routine on its days (every `everyDays` from `notBefore`), which runs longer by its minutes
   fitness?: boolean;       // part of the fitness plan: its own row, right after what's due today
   core?: boolean;          // floor routine ranked above deadline work (and the whole floor on the rest day)
   form?: 'measure';

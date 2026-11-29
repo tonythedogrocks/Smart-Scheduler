@@ -129,7 +129,8 @@ export interface Settings {
   dinnerNote: string;
   heightIn: number;         // for the tape-measure body fat estimate
   cookMin: number;          // first guess for cooking dinner for himself; learned from real runs
-  cookFamilyMin: number;    // first guess for cooking for the family; learned separately
+  cookFamilyMin: number;
+  cookSince?: string;       // only cooking timed from this date on teaches the cooking time    // first guess for cooking for the family; learned separately
   flareLabel: string;
   shift: { title: string; travel: number; lengths: number[]; bike?: boolean };
   backupWeeks: string[];    // weeks (their Sunday dates) where the rest day is a backup work day

@@ -16,10 +16,14 @@ export function factor(s: State, missionId: string): number {
   return clamp(ls.reduce((a, l) => a + mins(l), 0) / ls.reduce((a, l) => a + l.plannedMin, 0), 0.5, 2.5);
 }
 
-/** Minutes it really takes to cook, for himself or for the family: the setting until 2 real runs, then the recent average. */
-/** Minutes of cooking before dinner, for himself or for the family (his set numbers). */
+/** Minutes it really takes to cook, for himself or for the family: his set number until 2 timed runs
+ *  (from `cookSince` on, when set), then the recent average. */
 export function cookMinutes(s: State, family = false): number {
-  return family ? s.settings.cookFamilyMin : s.settings.cookMin;
+  const runs = Object.entries(s.days).filter(([d, r]) => (!s.settings.cookSince || d >= s.settings.cookSince) && !!r.cook && (r.cook === 'family') === family && r.cookStart && r.cookEnd && r.cookEnd > r.cookStart)
+    .sort(([a], [b]) => a.localeCompare(b)).map(([, r]) => (r.cookEnd! - r.cookStart!) / 60000).filter((m) => m >= 5 && m <= 240);
+  if (runs.length < 2) return family ? s.settings.cookFamilyMin : s.settings.cookMin;
+  const recent = runs.slice(-6);
+  return Math.round(recent.reduce((a, b) => a + b, 0) / recent.length / 5) * 5;
 }
 
 /** Missions that count toward weekly exercise. Daily base routines (habits) never do. */

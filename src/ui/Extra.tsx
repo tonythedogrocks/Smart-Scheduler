@@ -5,6 +5,14 @@ import { fromHM, toHM } from './bits';
 import { getCfg, onSyncStatus, setCfg, syncNow, syncStatus } from '../model/sync';
 import { sendFiles, type Sent } from '../model/inbox';
 
+/** Pull the latest, throw away today's saved plan so it's rebuilt, push that, then reload the app. */
+async function refreshAll() {
+  await syncNow();
+  actions.setDay(dateOf(nowTs()), { plan: { sig: '', items: [], know: Date.now() } });
+  await syncNow();
+  location.reload();
+}
+
 export function Settings() {
   const st = S().settings;
   const T = ({ label, k }: { label: string; k: 'wake' | 'lunchAt' | 'dinnerAt' | 'bedPrep' }) => (
@@ -26,6 +34,10 @@ export function Settings() {
   return (
     <>
       <div class="colhead" style="background:#fff"><h1>SETTINGS</h1><span style="font-size:14px">Fixed schedule and rules</span></div>
+      <div class="card narrow">
+        <button type="button" class="small on" style="align-self:flex-start" onClick={refreshAll}>Sync, re-plan and reload</button>
+        <p class="soft" style="font-size:14px">Pulls the latest data, rebuilds today's plan from it, and reloads the app.</p>
+      </div>
       <div class="card narrow">
         <h2>THE DAY</h2>
         <div class="row"><T label="Awake" k="wake" /><T label="Start getting ready for bed" k="bedPrep" /></div>

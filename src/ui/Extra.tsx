@@ -8,7 +8,7 @@ import { sendFiles, type Sent } from '../model/inbox';
 /** Pull the latest, throw away today's saved plan so it's rebuilt, push that, then reload the app. */
 async function refreshAll() {
   await syncNow();
-  actions.setDay(dateOf(nowTs()), { plan: { sig: '', items: [], know: Date.now() } });
+  actions.setDay(dateOf(nowTs()), { plan: { sig: '', items: [], know: 0 } }); // the oldest possible plan: the rebuilt one replaces it everywhere
   await syncNow();
   location.reload();
 }

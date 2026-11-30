@@ -8,12 +8,24 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 /** A record long enough to learn from (Start and Done tapped back to back teaches nothing). */
 export const real = (l: { start: number; end: number }) => l.end > 0 && l.end - l.start >= 60000;
 
-/** Real duration vs. estimate for a mission. Acts only once there are 3 finished runs. */
+/**
+ * Real duration vs. estimate for a mission, once there are 3 runs to learn from. A run counts when it was finished
+ * with Done, or stopped partway with some of it credited (then it's judged by what got done: minutes per unit).
+ * Newer runs count more (each older one about 20% less), so getting faster or slower shows up within a few runs.
+ */
 export function factor(s: State, missionId: string): number {
-  const ls = s.logs.filter((l) => l.missionId === missionId && l.done && l.plannedMin > 0 && real(l));
-  if (ls.length < 3) return 1;
-  // plannedMin is the base estimate, so the ratio is the real-world correction.
-  return clamp(ls.reduce((a, l) => a + mins(l), 0) / ls.reduce((a, l) => a + l.plannedMin, 0), 0.5, 2.5);
+  const m = s.missions.find((x) => x.id === missionId);
+  const runs: [number, number][] = []; // [minutes spent, minutes the estimate gave for what got done]
+  for (const l of s.logs) {
+    if (l.missionId !== missionId || !real(l)) continue;
+    if (m?.kind === 'work' && m.minutes > 0) { if (l.units > 0) runs.push([mins(l), l.units * m.minutes]); }
+    else if (l.done && l.plannedMin > 0) runs.push([mins(l), l.plannedMin]);
+  }
+  if (runs.length < 3) return 1;
+  const recent = runs.slice(-10).reverse();
+  let spent = 0, est = 0;
+  recent.forEach(([a, b], i) => { const w = Math.pow(0.8, i); spent += w * a; est += w * b; });
+  return clamp(spent / est, 0.5, 2.5);
 }
 
 /** Minutes it really takes to cook, for himself or for the family: his set number until 2 timed runs

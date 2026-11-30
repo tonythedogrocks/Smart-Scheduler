@@ -179,3 +179,14 @@ describe('labels', () => {
     expect(it.sub).toContain('Part 6');
   });
 });
+
+describe('learning how long things take', () => {
+  it('counts runs stopped partway by what got done, and newer runs count more', async () => {
+    const { factor } = await import('../src/model/learn');
+    const s = fresh(), log = (i: number, min: number, units: number, done: boolean) => ({ id: 'l' + i, missionId: 'course-lessons', date: MON, start: i * 1e7, end: i * 1e7 + min * 60000, plannedMin: 60, units, done });
+    s.logs = [log(1, 30, 1, true), log(2, 30, 1, true), log(3, 60, 1, false)];
+    expect(factor(s, 'course-lessons')).toBeGreaterThan(1.3);
+    s.logs.push(log(4, 30, 1, true), log(5, 30, 1, true), log(6, 30, 1, true));
+    expect(factor(s, 'course-lessons')).toBeLessThan(1.2);
+  });
+});

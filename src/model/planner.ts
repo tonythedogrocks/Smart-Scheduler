@@ -559,6 +559,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     let lo = 0, hi = 1e9;
     if (m.daylight && sun) { lo = Math.ceil(sun[0] / 5) * 5; hi = Math.floor(sun[1]); }
     if (m.window) { lo = Math.max(lo, m.window[0]); hi = Math.min(hi, m.window[1]); }
+    lo = Math.max(lo, s.days[date]?.notBefore?.[m.id] ?? 0); // this day only: not before a set time
     const o = s.objectives.find((x) => x.id === m.objectiveId);
     if (o?.due === date) { const ex = eventsOn(s, date).filter((e) => e.kind === 'exam'); if (ex.length) hi = Math.min(hi, ...ex.map((e) => e.start - e.travel)); }
     for (const it of items) if (it.missionId && allDeps(m.id).has(it.missionId)) lo = Math.max(lo, it.end);
@@ -674,7 +675,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
         const offB = fixed.find((x) => x.kind === 'offduty')!;
         const free = [...slots, [offB.start, offB.end] as [number, number]];
         const wake = mb0?.start ?? 0, span = steps[steps.length - 1].at + steps[steps.length - 1].min;
-        for (let t = Math.max(round5(nowMin), wake); t + span <= offB.end; t += 5) if (steps.every((st) => free.some(([x, y]) => x <= t + st.at && t + st.at + st.min <= y))) { anchor = t; break; }
+        for (let t = Math.max(round5(nowMin), wake, s.days[date]?.notBefore?.[m.id] ?? 0); t + span <= offB.end; t += 5) if (steps.every((st) => free.some(([x, y]) => x <= t + st.at && t + st.at + st.min <= y))) { anchor = t; break; }
         if (anchor < 0) continue;
       }
       let prevEnd = anchor, prevAt = 0;

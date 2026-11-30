@@ -515,7 +515,10 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       const p = sessionDays(m, target, ws).indexOf(date);
       const left = Math.round(target / m.minutes) - s.logs.filter((l) => l.missionId === m.id && l.done && l.date >= ws && l.date < addDays(ws, 7)).length;
       const ahead = sessionDays(m, target, ws).filter((d) => d > date).length;
-      min = !todayDone && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead)) ? u1 : 0;
+      // never two days in a row: not the day after one was done, and a make-up session not the day before a planned one
+      const doneYesterday = s.logs.some((l) => l.missionId === m.id && l.done && l.date === addDays(date, -1));
+      const tomorrowDue = sessionDue(m, target, weekStart(addDays(date, 1)), addDays(date, 1));
+      min = !todayDone && !doneYesterday && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead && !tomorrowDue)) ? u1 : 0;
     }
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
@@ -573,8 +576,25 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(row === R.final || row === R.danger ? { must: fc.must[m.id]?.kind ?? 'danger' } : {}) });
   };
   /** Best start for a task, or null. Scored by how often this kind of work gets done then. */
-  const best = (m: Mission, len: number, row: number) => {
-    const L = limits(m);
+  const best = (m: Mission, len: number, row: number, extraForbid: [number, number][] = []): { a: number; sc: number } | null => {
+    // a task that has to come right after this one (strength after the back routine) and is on today's plan:
+    // this one goes where that one fits straight after it, with that one's own limits met
+    const next = needs.find((n) => byId.get(n.missionId)?.rightAfter === m.id && !items.some((i) => i.missionId === n.missionId));
+    if (next && !extraForbid.length) {
+      const nl = limits(byId.get(next.missionId)!);
+      const fb: [number, number][] = [...nl.forbid.map(([f0, f1]) => [f0 - len, f1 - len] as [number, number]), [-1e9, nl.lo - len], [nl.hi - len - next.min, 1e9]];
+      const got = best(m, len + next.min, row, fb);
+      if (got) return got;
+    }
+    const L0 = limits(m), L = { ...L0, forbid: [...L0.forbid, ...extraForbid] };
+    // right after the one it follows, or not at all
+    const prev = m.rightAfter ? items.filter((i) => i.missionId === m.rightAfter).sort((x, y) => y.end - x.end)[0] : undefined;
+    if (m.rightAfter && !prev) return null;
+    if (prev && !prev.done) {
+      const a = prev.end;
+      const ok = slots.some(([x, y]) => x <= a && a + len <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len) && a >= L.lo && a + len <= L.hi;
+      return ok ? { a, sc: 0 } : null;
+    }
     const urgent = (row === R.final || row === R.danger || row === R.deadline) && (!!fc.must[m.id] || [...allDeps(m.id)].length === 0 && needs.some((n) => n.missionId !== m.id && allDeps(n.missionId).has(m.id)));
     const ex = explore.get(m.id);
     let top: { a: number; sc: number } | null = null;

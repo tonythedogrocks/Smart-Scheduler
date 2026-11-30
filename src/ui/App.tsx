@@ -36,10 +36,12 @@ export function App() {
   }, []);
   // Today's plan stands once the day has started; it's saved whenever it was (re)built.
   useEffect(() => {
-    const d = S().days[today];
+    // only save a plan made from the data it's being saved with (a sync may have changed it since this render)
+    if (S() !== s) return;
+    const d = s.days[today];
     const started = !!d?.morningEnd || todayView.items.some((i) => i.block?.key === 'f:morning' && i.past);
     if (!started || !isFresh()) return;
-    const sig = planSig(S(), today);
+    const sig = planSig(s, today);
     if (d?.plan?.sig === sig) return;
     const items: PlanSnap[] = todayView.items.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId)
       .map((i) => ({ key: i.key, missionId: i.missionId!, start: i.start, end: i.end, title: i.title, sub: i.sub, detail: i.detail, units: i.units, baseMin: i.baseMin, min: i.min, step: i.step }));
@@ -47,7 +49,7 @@ export function App() {
   });
   // Missed: a planned block still unstarted 5 minutes after its time. It's noted (the app learns from it) and the day re-plans.
   useEffect(() => {
-    if (S().running || document.visibilityState !== 'visible' || !isFresh()) return;
+    if (S() !== s || S().running || document.visibilityState !== 'visible' || !isFresh()) return;
     const nm = minsOf(nowTs());
     if (eatingNow(S(), today, nm)) return;
     const late = todayView.items.find((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId && i.start + GRACE <= nm);

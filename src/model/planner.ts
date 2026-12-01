@@ -682,7 +682,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
   function placeChores() {
     for (const m of s.missions) {
       if (m.kind !== 'chore' || m.archived) continue;
-      const steps = m.steps?.length ? m.steps : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
+      const steps = m.steps?.length ? [...m.steps] : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
       const ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
       const doneAt = new Map<number, number>();
       for (const l of ls) if (l.done) doneAt.set(l.step!, Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)));
@@ -699,6 +699,11 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
         if (anchor < 0) continue;
       }
       let prevEnd = anchor, prevAt = 0;
+      // the last step is timed (folding and putting away varies): after 3 timed runs it takes their recent average
+      if (m.steps?.length) {
+        const li = steps.length - 1, runs = s.logs.filter((l) => l.missionId === m.id && l.done && l.step === li && l.end - l.start >= 60000).slice(-6).map((l) => (l.end - l.start) / 60000);
+        if (runs.length >= 3) steps[li] = { ...steps[li], min: Math.max(5, Math.round(runs.reduce((x, y) => x + y, 0) / runs.length / 5) * 5) };
+      }
       steps.forEach((st, i) => {
         if (doneAt.has(i)) { prevEnd = doneAt.get(i)!; prevAt = st.at + st.min; return; }
         if (run?.missionId === m.id && run.step === i) return;

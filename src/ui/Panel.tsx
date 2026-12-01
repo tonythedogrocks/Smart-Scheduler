@@ -50,7 +50,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
         {p.act === 'mission' && mission?.form === 'measure' && !p.done && !flash && <Measure />}
         {p.act === 'mission' && mission?.form !== 'measure' && !success && !mine && (
           <>
-            {mission?.kind === 'chore' && mission.steps?.length ? (
+            {mission?.kind === 'chore' && mission.steps?.length && p.step !== mission.steps.length - 1 ? (
               // a chore step is a quick tap: no timer running through the wait between steps
               <button type="button" class="big fin" disabled={!!run} onClick={() => { const t = new Date(nowTs()), nm = t.getHours() * 60 + t.getMinutes(), len = p.min || 5; actions.doneEarlier(p.missionId!, 1, len, nm - len, nm, p.step, p.key); setFlash(true); }}>
                 <span>DONE!</span>

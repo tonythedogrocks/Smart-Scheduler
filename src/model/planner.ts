@@ -682,7 +682,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
   function placeChores() {
     for (const m of s.missions) {
       if (m.kind !== 'chore' || m.archived) continue;
-      const steps = m.steps?.length ? m.steps : [{ at: 0, min: m.minutes, title: m.title }];
+      const steps = m.steps?.length ? m.steps : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
       const ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
       const doneAt = new Map<number, number>();
       for (const l of ls) if (l.done) doneAt.set(l.step!, Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)));

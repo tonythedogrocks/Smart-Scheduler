@@ -92,6 +92,14 @@ export function fixedBlocks(s: State, date: string): Block[] {
     if (back) out.push({ key: `f:from:${e.id}`, start: e.end, end: e.end + back, title: 'Travel home', sub: `${back} min`, kind: 'travel', evtId: e.id, blocking: true });
     busy.push([e.start - e.travel, e.end + back]);
   }
+  // going straight from one place to the next (no trip home in between): the time between is spent out, not at home
+  const evs = eventsOn(s, date);
+  evs.forEach((e, i) => {
+    const nx = evs[i + 1];
+    if (!nx || (e.travelBack ?? e.travel) !== 0 || e.untilBack) return;
+    const from = e.end, to = nx.start - nx.travel;
+    if (to > from) { out.push({ key: `f:out:${e.id}`, start: from, end: to, title: `Out, before ${nx.title}`, kind: 'travel', evtId: nx.id, blocking: true }); busy.push([from, to]); }
+  });
   const free = (a: number, len: number) => !busy.some(([b0, b1]) => overlaps(a, a + len, b0, b1));
   const day = s.days[date] || {};
   const tailFits = new Set<string>();

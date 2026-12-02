@@ -40,8 +40,8 @@ export interface Forecast {
 }
 
 /** The ranking, most important first. */
-const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, deadline: 6, floor: 7, big: 8, ahead: 9, minor: 10, extra: 11 };
-const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 15, 8, 2];
+const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, deadline: 6, floor: 7, big: 8, leisure: 9, ahead: 10, minor: 11, extra: 12 };
+const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 8, 2];
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const round5 = (x: number) => Math.ceil(x / 5) * 5;
 export const GRACE = 5;
@@ -473,6 +473,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
+    else if (m.leisure) { if (!sab) add(m, R.leisure, 1, unit(m)); }
     else if (isFloor(m)) { if (m.core) add(m, R.core, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }
@@ -626,6 +627,12 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
       if (off) { const keep = slots; slots = [...slots, [Math.max(off.start, round5(nowMin)), off.end] as [number, number]]; got = best(m, n.min, n.row); if (!got) slots = keep; }
     }
     if (got) { placeAt(m, got.a, n.min, n.units, n.row); continue; }
+    // a task that can run shorter (down to its minimum) takes the longest stretch it fits in
+    if (m.minMinutes && m.kind !== 'work') {
+      let ok = false;
+      for (let len = n.min - 5; len >= m.minMinutes && !ok; len -= 5) { const g = best(m, len, n.row); if (g) { placeAt(m, g.a, len, 1, n.row); ok = true; } }
+      if (ok) continue;
+    }
     // doesn't fit whole: work splits across the gaps that are left (15 min or more)
     if (m.kind !== 'work' || n.units < 2 || m.travel) { unplaced.add(m.id); continue; }
     let left = n.units;

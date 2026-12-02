@@ -49,6 +49,8 @@ export interface Mission {
   notFloor?: boolean;      // habit that isn't part of the day's floor
   inMorning?: boolean;     // done inside the morning routine on its days (every `everyDays` from `notBefore`), which runs longer by its minutes
   rightAfter?: string;     // starts the moment this other task ends (same day), or not that day
+  leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals
+  minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   fitness?: boolean;       // part of the fitness plan: its own row, right after what's due today
   core?: boolean;          // floor routine ranked above deadline work (and the whole floor on the rest day)
   form?: 'measure';

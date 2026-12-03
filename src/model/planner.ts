@@ -351,17 +351,37 @@ export function forecast(s: State, now: number): Forecast {
 // ---- When things get done: success by time of day x energy type, learned from what he marks.
 const BUCKETS = [720, 1020, 1260, 1e9]; // morning, afternoon, evening, night
 const bucketOf = (min: number) => BUCKETS.findIndex((b) => min < b);
-export interface Odds { rate: (type: string, b: number) => number; n: (type: string, b: number) => number }
+export interface Odds {
+  rate: (type: string, b: number) => number; n: (type: string, b: number) => number;
+  /** how follow-through changes with minutes already done that day (1 = no change) */
+  load: (doneMin: number) => number;
+}
+/** Minutes already done that day count in bands: fresh, warmed up, a lot done, a heavy day. */
+const LOAD_BANDS = [60, 150, 270, 1e9];
+const loadBand = (min: number) => LOAD_BANDS.findIndex((b) => min < b);
+/** How much less likely something is to happen for each hour it's put off (until his own data says otherwise). */
+const DELAY_KEEP = 0.97;
+
 export function successOdds(s: State, today: string): Odds {
   const en = new Map(s.missions.map((m) => [m.id, m.energy]));
   const c = new Map<string, { n: number; ok: number }>();
   const add = (k: string, ok: number) => { const x = c.get(k) || { n: 0, ok: 0 }; x.n++; x.ok += ok; c.set(k, x); };
   const from = addDays(today, -90);
-  for (const l of s.logs) if (l.date >= from && l.date < today && l.end > 0) add(`${en.get(l.missionId) || 'none'}|${bucketOf(minsOf(l.start))}`, l.done ? 1 : 0.5);
-  for (const [d, r] of Object.entries(s.days)) if (d >= from && d < today) for (const x of realMisses(s, d)) add(`${en.get(x.m) || 'none'}|${bucketOf(x.at)}`, 0);
+  // minutes he had already logged that day before a given time
+  const doneBefore = (d: string, at: number) => s.logs.filter((l) => l.date === d && l.end > 0 && minsOf(l.end) <= at).reduce((x, l) => x + logMin(l), 0);
+  for (const l of s.logs) if (l.date >= from && l.date < today && l.end > 0) {
+    const ok = l.done ? 1 : 0.5, at = minsOf(l.start);
+    add(`${en.get(l.missionId) || 'none'}|${bucketOf(at)}`, ok); add(`load|${loadBand(doneBefore(l.date, at))}`, ok); add('load|all', ok);
+  }
+  for (const [d] of Object.entries(s.days)) if (d >= from && d < today) for (const x of realMisses(s, d)) {
+    add(`${en.get(x.m) || 'none'}|${bucketOf(x.at)}`, 0); add(`load|${loadBand(doneBefore(d, x.at))}`, 0); add('load|all', 0);
+  }
+  const r = (k: string) => { const x = c.get(k); return ((x?.ok || 0) + 1.2) / ((x?.n || 0) + 2); };
   return {
-    rate: (type, b) => { const x = c.get(`${type}|${b}`); return ((x?.ok || 0) + 1.2) / ((x?.n || 0) + 2); },
+    rate: (type, b) => r(`${type}|${b}`),
     n: (type, b) => c.get(`${type}|${b}`)?.n || 0,
+    // a band with little data stays close to no change
+    load: (min) => { const k = `load|${loadBand(min)}`, n = c.get(k)?.n || 0; return 1 + (r(k) / r('load|all') - 1) * (n / (n + 5)); },
   };
 }
 const hash = (str: string) => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
@@ -610,6 +630,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(row === R.final || row === R.danger ? { must: fc.must[m.id]?.kind ?? 'danger' } : {}) });
   };
   /** Best start for a task, or null. Scored by how often this kind of work gets done then. */
+  const startOfDay = isToday ? Math.max(round5(nowMin), mb0?.end ?? 0) : mb0?.end ?? 0;
   const best = (m: Mission, len: number, row: number, extraForbid: [number, number][] = []): { a: number; sc: number } | null => {
     // a task that has to come right after this one (strength after the back routine) and is on today's plan:
     // this one goes where that one fits straight after it, with that one's own limits met
@@ -635,7 +656,11 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     for (const [x, y] of slots) for (let a = round5(Math.max(x, L.lo)); a + len <= Math.min(y, L.hi); a += 5) {
       if (L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len)) continue;
       const b = bucketOf(a);
-      let sc = urgent ? -a / 1440 : odds.rate(typeOf(m), b) + (ex === b ? 1 : 0) - a / 1e6;
+      // the odds it actually happens: how this kind of work goes at this time of day, how much will already be done
+      // by then, and how far off it is (the further off, the more can get in the way)
+      const before = items.filter((i) => i.kind === 'mission' && i.end <= a).reduce((x, i) => x + (i.end - i.start), 0);
+      const p = odds.rate(typeOf(m), b) * odds.load(before) * Math.pow(DELAY_KEEP, Math.max(0, a - startOfDay) / 60);
+      let sc = urgent ? -a / 1440 : p + (ex === b ? 1 : 0) - a / 1e6;
       if (L.outdoor && sun && a >= sun[0] && a + len <= sun[1]) sc += 0.3;
       if (m.doneBy !== undefined && a + len > m.doneBy) sc -= 0.5;
       if (m.preferAfter?.some((p) => items.some((i) => i.missionId === p && i.end <= a))) sc += 0.05;

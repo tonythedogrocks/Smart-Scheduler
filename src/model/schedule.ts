@@ -56,8 +56,9 @@ export function wakeFor(s: State, date: string, withLate = true): number {
   // the first thing that starts after 4 AM (an overnight event carried over from yesterday isn't an early start)
   const ev = eventsOn(s, date).find((e) => e.start - e.travel >= 240);
   const late = withLate ? s.days[date]?.lateBy || 0 : 0; // what-if only: getting up this many minutes late
-  if (!ev) return s.settings.wake + late;
-  return Math.min(s.settings.wake, ev.start - ev.travel - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
+  const wake = s.settings.wake + (s.days[addDays(date, -1)]?.sleepShift || 0); // last night's bedtime moved later: so does getting up
+  if (!ev) return wake + late;
+  return Math.min(wake, ev.start - ev.travel - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
 }
 
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
@@ -182,7 +183,8 @@ export function fixedBlocks(s: State, date: string): Block[] {
     if (lunchEnd > 0 && (tailFits.has('lunch') || day.ate?.lunch)) out.push(dishBlock('f:dishes1', 'lunch', lunchEnd, 'After lunch'));
     if (dinnerEnd > 0 && (tailFits.has('dinner') || day.ate?.dinner)) out.push(dishBlock('f:dishes2', 'dinner', dinnerEnd, 'After dinner'));
   }
-  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
+  const shift = s.days[date]?.sleepShift;
+  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
   const inBed = prep + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);

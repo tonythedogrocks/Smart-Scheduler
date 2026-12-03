@@ -41,11 +41,14 @@ export function App() {
     const d = s.days[today];
     const started = !!d?.morningEnd || todayView.items.some((i) => i.block?.key === 'f:morning' && i.past);
     if (!started || !isFresh()) return;
-    const sig = planSig(s, today);
+    // a bedtime moved later to fit something is saved with the plan (the plan's fingerprint includes it)
+    const shift = todayView.items.sleepShift, shiftFor = todayView.items.sleepShiftFor;
+    const s2 = shift ? { ...s, days: { ...s.days, [today]: { ...(d || {}), sleepShift: shift, sleepShiftFor: shiftFor } } } : s;
+    const sig = planSig(s2, today);
     if (d?.plan?.sig === sig) return;
     const items: PlanSnap[] = todayView.items.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId)
       .map((i) => ({ key: i.key, missionId: i.missionId!, start: i.start, end: i.end, title: i.title, sub: i.sub, detail: i.detail, units: i.units, baseMin: i.baseMin, min: i.min, step: i.step }));
-    actions.savePlan(sig, items);
+    actions.savePlan(sig, items, shift ? { sleepShift: shift, sleepShiftFor: shiftFor } : undefined);
   });
   // Missed: a planned block still unstarted 5 minutes after its time. It's noted (the app learns from it) and the day re-plans.
   useEffect(() => {

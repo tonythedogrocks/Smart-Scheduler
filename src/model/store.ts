@@ -182,8 +182,8 @@ export const actions = {
     });
   },
   /** Fix today's plan once the day has started (or after a change rebuilt it). */
-  savePlan(sig: string, items: PlanSnap[]) {
-    mutate((s) => { const d = (s.days[today()] ||= {}); d.plan = { sig, items, know: know(s) }; });
+  savePlan(sig: string, items: PlanSnap[], extra?: { sleepShift: number; sleepShiftFor?: string }) {
+    mutate((s) => { const d = (s.days[today()] ||= {}); if (extra) Object.assign(d, extra); d.plan = { sig, items, know: know(s) }; });
   },
   /** A planned block passed without being started: log it as missed (feeds the energy model), then the day re-plans. */
   /** A meal not eaten 5 minutes past its time moves to the next free stretch, without reshuffling the rest of the day. */

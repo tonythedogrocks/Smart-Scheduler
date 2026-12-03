@@ -1,6 +1,6 @@
 import type { State, Mission, Objective, Evt } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekStart, weekday } from './time';
-import { eatingNow, eventsOn, fixedBlocks, freeSlots, holidayName, isSabbath, sunTimes, type Block } from './schedule';
+import { eatingNow, eventsOn, fixedBlocks, freeSlots, holidayName, isSabbath, sunTimes, wakeFor, type Block } from './schedule';
 import { choreDue, exerciseCeiling, exerciseMinWeek, expectedBusy, factor, isExercise, realMisses } from './learn';
 
 /**
@@ -369,7 +369,34 @@ export function planSig(s: State, date: string): string {
 }
 
 /** Lay a day out on the clock: fixed blocks, then the day's needs in ranking order into their best times. */
-export function layoutDay(s: State, fc: Forecast, date: string, now: number): PlanItem[] {
+/** Today's plan, plus (when it was needed) how much later tonight's bedtime moved and for what. */
+export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string };
+
+/**
+ * Lay a day out. If something from the top of the ranking (FINAL SHOT, due today, fitness, core floor, DANGER ZONE)
+ * doesn't fit, bedtime (and the next wake-up) may move up to an hour later to make room: never shorter sleep, only when
+ * the next morning allows it, at most twice a week.
+ */
+export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
+  const base = layoutCore(s, fc, date, now) as DayPlan;
+  const missing = (base as any).missing as string[] | undefined;
+  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today) return base;
+  if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return base;
+  const ws = weekStart(date);
+  let used = 0; for (let d = ws; weekStart(d) === ws; d = addDays(d, 1)) if (d !== date && s.days[d]?.sleepShift) used++;
+  if (used >= 2) return base;
+  const next = addDays(date, 1), normalWake = wakeFor(s, next, false);
+  const title = s.missions.find((m) => m.id === missing[0])?.title || '';
+  for (let shift = 15; shift <= 60; shift += 15) {
+    const s2: State = { ...s, days: { ...s.days, [date]: { ...(s.days[date] || {}), sleepShift: shift, sleepShiftFor: title } }, updatedAt: -1 };
+    if (wakeFor(s2, next, false) !== normalWake + shift) break; // the next morning doesn't allow it
+    const got = layoutCore(s2, fc, date, now) as DayPlan;
+    if (!((got as any).missing as string[]).length) { got.sleepShift = shift; got.sleepShiftFor = title; return got; }
+  }
+  return base;
+}
+
+function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem[] {
   const flex = eventsOn(s, date).find((e) => e.leaveWindow);
   if (flex) return flexDay(s, fc, date, now, flex);
   const today = fc.today, isToday = date === today, tIdx = diffDays(today, date);
@@ -683,7 +710,9 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Pl
     pre.set(m.id, k);
   }
   rename(pre);
-  return finish(items, isToday, nowMin);
+  const out = finish(items, isToday, nowMin);
+  (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];
+  return out;
 
   /** Chores with steps: each step needs him home; the time between steps is free. */
   function placeChores() {

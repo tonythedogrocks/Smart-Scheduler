@@ -1,6 +1,6 @@
 import type { State } from './types';
 import { addDays, dateOf, fmtT } from './time';
-import { forecast, layoutDay, type Forecast, type PlanItem } from './planner';
+import { forecast, layoutDay, type DayPlan, type Forecast, type PlanItem } from './planner';
 import { nice } from './seed';
 
 /** One row on the timeline, and what tapping it can do. */
@@ -11,7 +11,7 @@ export interface PanelVM {
   act: 'mission' | 'meal' | 'cook' | 'dishes' | 'morning' | 'choice' | 'event' | 'info';
   evtId?: string; date: string; meal?: 'lunch' | 'dinner';
 }
-export interface DayVM { date: string; today: string; isToday: boolean; panels: PanelVM[]; items: PlanItem[]; fc: Forecast }
+export interface DayVM { date: string; today: string; isToday: boolean; panels: PanelVM[]; items: DayPlan; fc: Forecast }
 /** How far ahead the day picker goes. */
 export const AHEAD = 14;
 

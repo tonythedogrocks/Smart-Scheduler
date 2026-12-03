@@ -37,6 +37,8 @@ export interface Forecast {
   must: Record<string, { kind: 'final' | 'danger'; title: string }>;
   /** deadlines that miss at his usual pace: their work on later days shows as DANGER ZONE */
   lateIds: string[];
+  /** last day the forecast looks at: a deadline that doesn't land by then lands "after" it */
+  horizon: string;
 }
 
 /** The ranking, most important first. */
@@ -209,7 +211,10 @@ export function forecast(s: State, now: number): Forecast {
     return Math.max(0, diffDays(today, o.due!) - extra - maxTail);
   };
   // soonest safe date first: a deadline with a long wait at the end (grading, a voucher) needs its work earlier
-  const order = [...deadlineObjs].sort((a, b) => safeOf(a, 0) - safeOf(b, 0) || a.due!.localeCompare(b.due!));
+  // earliest due date first; among the same due date, the smallest job first (it gets done and locked in,
+  // instead of waiting behind a big one), then the one that has to start soonest
+  const workLeft = (o: Objective) => live.filter((m) => m.objectiveId === o.id && isDeadlineWork(m)).reduce((x, m) => x + (units0.get(m.id) || 0) * unit(m), 0);
+  const order = [...deadlineObjs].sort((a, b) => a.due!.localeCompare(b.due!) || workLeft(a) - workLeft(b) || safeOf(a, 0) - safeOf(b, 0));
 
   /**
    * Walk forward day by day. mode 'real': each day gets what he usually does, in ranking order (deadline pace first,
@@ -338,7 +343,7 @@ export function forecast(s: State, now: number): Forecast {
     }
   }
   const lateIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(real, o)).map((o) => o.id);
-  const v: Forecast = { today, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds };
+  const v: Forecast = { today, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds, horizon: days[H].date };
   memo = { k, v };
   return v;
 }

@@ -116,7 +116,7 @@ export function App() {
                   <div class="alert lock">
                     <span class="k">{kind === 'failure' ? 'MISSION FAILURE' : 'DANGER ZONE'}</span>
                     <span>{kind === 'failure' ? 'Even with every free hour, these miss their deadline:' : 'At your usual pace, these miss their deadline:'}</span>
-                    {ws.map((w) => <span><b>{w.title}</b>: lands {w.lands ? `about ${fmtDate(w.lands)}` : 'too late'}, due {fmtDate(w.due)}</span>)}
+                    {ws.map((w) => <span><b>{w.title}</b>: lands {w.lands ? `about ${fmtDate(w.lands)}` : `after ${fmtDate(todayView.fc.horizon)}`}, due {fmtDate(w.due)}</span>)}
                   </div>
                 );
               })}

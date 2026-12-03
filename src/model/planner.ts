@@ -548,10 +548,11 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       const p = sessionDays(m, target, ws).indexOf(date);
       const left = Math.round(target / m.minutes) - s.logs.filter((l) => l.missionId === m.id && l.done && l.date >= ws && l.date < addDays(ws, 7)).length;
       const ahead = sessionDays(m, target, ws).filter((d) => d > date).length;
-      // never two days in a row: not the day after one was done, and a make-up session not the day before a planned one
-      const doneYesterday = s.logs.some((l) => l.missionId === m.id && l.done && l.date === addDays(date, -1));
-      const tomorrowDue = sessionDue(m, target, weekStart(addDays(date, 1)), addDays(date, 1));
-      min = !todayDone && !doneYesterday && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead && !tomorrowDue)) ? u1 : 0;
+      // never three days in a row (counting sessions done before and the ones planned after)
+      const lifted = (d: string) => d < date ? s.logs.some((l) => l.missionId === m.id && l.done && l.date === d) : sessionDue(m, target, weekStart(d), d);
+      const [y2, y1, t1, t2] = [-2, -1, 1, 2].map((k) => lifted(addDays(date, k)));
+      const third = (y2 && y1) || (y1 && t1) || (t1 && t2);
+      min = !todayDone && !third && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead)) ? u1 : 0;
     }
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;

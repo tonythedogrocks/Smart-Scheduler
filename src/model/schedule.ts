@@ -97,7 +97,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const evs = eventsOn(s, date);
   evs.forEach((e, i) => {
     const nx = evs[i + 1];
-    if (!nx || (e.travelBack ?? e.travel) !== 0 || e.untilBack) return;
+    if (!nx || !e.travel || e.travelBack !== 0 || e.untilBack) return; // only after going somewhere (not something at home)
     const from = e.end, to = nx.start - nx.travel;
     if (to > from) { out.push({ key: `f:out:${e.id}`, start: from, end: to, title: `Out, before ${nx.title}`, kind: 'travel', evtId: nx.id, blocking: true }); busy.push([from, to]); }
   });

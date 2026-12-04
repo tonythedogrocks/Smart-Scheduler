@@ -48,6 +48,8 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 const round5 = (x: number) => Math.ceil(x / 5) * 5;
 export const GRACE = 5;
 const BUFFER = 7;
+/** How much less a day is counted on for each day it's further off (until his own data says otherwise). */
+const DAY_KEEP = 0.97;
 
 export function describeUnits(labels: string[]): string {
   const groups: { g: string; items: string[] }[] = [];
@@ -258,8 +260,9 @@ export function forecast(s: State, now: number): Forecast {
         if (rem <= 0) return 0;
         if (t >= safe) return rem;
         let denom = 0;
-        for (let j = t; j <= Math.min(safe, H); j++) denom += realW[j];
-        if (safe > H) denom += (safe - H) * avgW;
+        // a day further off is less certain to happen as planned, so it's counted on a little less (and work comes earlier)
+        for (let j = t; j <= Math.min(safe, H); j++) denom += realW[j] * Math.pow(DAY_KEEP, j - t);
+        if (safe > H) denom += (safe - H) * avgW * Math.pow(DAY_KEEP, H - t);
         return denom > 0 ? (rem * realW[t]) / denom : rem;
       };
       if (left > 0) {
@@ -269,7 +272,7 @@ export function forecast(s: State, now: number): Forecast {
           let ahead = 0;
           const sh = order.map((o) => {
             const rem = remaining(o.id), safe = Math.min(H, safeOf(o, 0));
-            let fut = 0; for (let j = t + 1; j <= safe; j++) fut += realW[j];
+            let fut = 0; for (let j = t + 1; j <= safe; j++) fut += realW[j] * Math.pow(DAY_KEEP, j - t);
             const catchUp = mode === 'plan' ? Math.max(0, rem - Math.max(0, fut - ahead)) : 0;
             ahead += rem;
             return [Math.max(paceShare(o, 0), catchUp), paceShare(o, BUFFER)];

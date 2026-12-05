@@ -157,7 +157,7 @@ export function forecast(s: State, now: number): Forecast {
   const dues = deadlineObjs.map((o) => diffDays(today, o.due!));
   const H = clamp(Math.max(14, ...dues.map((d) => d + 30)), 14, 150);
   const units0 = new Map(live.filter((m) => m.kind === 'work').map((m) => [m.id, m.unitsLeft ?? 0]));
-  const run = s.running;
+  const run = s.running && dateOf(s.running.startedAt) === today ? s.running : undefined;
   if (run && units0.has(run.missionId)) units0.set(run.missionId, Math.max(0, units0.get(run.missionId)! - run.units));
   const done0 = new Map<string, number>();
   for (const m of live) if (m.kind === 'work' && (units0.get(m.id) ?? 0) <= 0) done0.set(m.id, m.doneAt ? diffDays(today, m.doneAt) : -999);
@@ -467,7 +467,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
 
   let slots = freeSlots(fixed, round5(nowMin));
   const carve = (a: number, len: number) => { slots = slots.flatMap(([x, y]) => (y <= a || x >= a + len ? [[x, y]] : [[x, a], [a + len, y]].filter(([p, q]) => q - p >= 5)) as [number, number][]); };
-  const run = isToday ? s.running : undefined;
+  // a timer left running from an earlier day says nothing about today
+  const run = isToday && s.running && dateOf(s.running.startedAt) === date ? s.running : undefined;
   const used = new Map<string, number>(); // units/blocks already on the clock today, for naming the next ones
   if (run) {
     const m = byId.get(run.missionId);

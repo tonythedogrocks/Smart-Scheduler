@@ -62,6 +62,8 @@ export function App() {
       if (meal) actions.mealLate(meal.block!.meal!);
     }
   });
+  // a timer still running from an earlier day was forgotten: stop it without logging (the real time isn't known)
+  useEffect(() => { const r = S().running; if (r && dateOf(r.startedAt) !== today && isFresh()) actions.cancelRun(); });
   useEffect(() => { if (l.toast) { const t = setTimeout(() => setLocal({ toast: undefined }), 2600); return () => clearTimeout(t); } }, [l.toast?.id]);
 
   const dates = Array.from({ length: AHEAD + 1 }, (_, i) => addDays(today, i));

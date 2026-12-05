@@ -390,10 +390,14 @@ export function successOdds(s: State, today: string): Odds {
 const hash = (str: string) => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
 
 /** What today's plan depends on: when any of it changes, the day is re-planned (time passing alone doesn't). */
+declare const __BUILD__: number;
+/** This copy's app version: a plan made by a different version is rebuilt. */
+const APP_BUILD = typeof __BUILD__ === 'number' ? __BUILD__ : 0;
+
 export function planSig(s: State, date: string): string {
   const { plan, t, ft, misses, ...d } = s.days[date] || {};
   const ms = JSON.stringify(s.missions.filter((m) => !m.archived).map(({ unitsLeft, doneAt, t: _t, ...rest }) => rest));
-  return String(hash(JSON.stringify([d, eventsOn(s, date).map((e) => [e.id, e.start, e.end, e.travel, e.travelBack]), realMisses(s, date).length, s.settingsT || 0, ms])));
+  return String(hash(JSON.stringify([d, eventsOn(s, date).map((e) => [e.id, e.start, e.end, e.travel, e.travelBack]), realMisses(s, date).length, s.settingsT || 0, ms, APP_BUILD])));
 }
 
 /** Lay a day out on the clock: fixed blocks, then the day's needs in ranking order into their best times. */

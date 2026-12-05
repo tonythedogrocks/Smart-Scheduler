@@ -447,6 +447,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   if (eating) { const mb = fixed.find((b) => b.kind === 'meal' && b.meal === eating); if (mb && mb.end < round5(nowMin)) mb.end = round5(nowMin); }
   const byId = new Map(s.missions.map((m) => [m.id, m]));
   const items: PlanItem[] = fixed.map((b) => ({ key: b.key, start: b.start, end: b.end, title: b.title, sub: b.sub, kind: 'fixed' as const, block: b, past: b.end <= nowMin && b.kind !== 'note' && !(morningOpen && b.key === 'f:morning') }));
+  /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
+  const lateWork = (id: string) => { const m = byId.get(id); return !!m && m.kind === 'work' && !m.errand && [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)].some((x) => fc.lateIds.includes(x)); };
+  const tagOf = (id: string, row?: number): PlanItem['must'] => fc.must[id]?.kind ?? (row === R.final || row === R.danger || lateWork(id) ? 'danger' : undefined);
   const occ = new Map<string, number>();
   const keyFor = (id: string) => { const n = occ.get(id) || 0; occ.set(id, n + 1); return `m:${id}:${n}`; };
   const label = (m: Mission, min: number, units: number, skip = 0) => {
@@ -501,7 +504,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const saved = isToday ? s.days[date]?.plan : undefined;
   if (saved && saved.sig === planSig(s, date)) {
     const gone = (id: string) => { const m = byId.get(id); return !m || m.archived || (m.kind === 'work' && (m.unitsLeft ?? 0) <= 0); };
-    for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(fc.must[p.missionId] ? { must: fc.must[p.missionId].kind } : {}) });
+    for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(tagOf(p.missionId) ? { must: tagOf(p.missionId) } : {}) });
     rename(new Map());
     return finish(items, isToday, nowMin);
   }
@@ -635,7 +638,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (len >= 45) slots = slots.map(([x, y]) => (x === at + len ? [x + (s.settings.breakMin ?? 10), y] : [x, y]) as [number, number]).filter(([x, y]) => y - x >= 5);
     const skip = used.get(m.id) || 0;
     used.set(m.id, skip + (m.rotation?.length ? 1 : units));
-    items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(row === R.final || row === R.danger ? { must: fc.must[m.id]?.kind ?? 'danger' } : {}) });
+    items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(tagOf(m.id, row) ? { must: tagOf(m.id, row) } : {}) });
   };
   /** Best start for a task, or null. Scored by how often this kind of work gets done then. */
   const startOfDay = isToday ? Math.max(round5(nowMin), mb0?.end ?? 0) : mb0?.end ?? 0;

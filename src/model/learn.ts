@@ -15,6 +15,7 @@ export const real = (l: { start: number; end: number }) => l.end > 0 && l.end - 
  */
 export function factor(s: State, missionId: string): number {
   const m = s.missions.find((x) => x.id === missionId);
+  if (m?.timeBox) return 1; // the time is the goal itself (e.g. drawing): never scaled
   const runs: [number, number][] = []; // [minutes spent, minutes the estimate gave for what got done]
   for (const l of s.logs) {
     if (l.missionId !== missionId || !real(l)) continue;

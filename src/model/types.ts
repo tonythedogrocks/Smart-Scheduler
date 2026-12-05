@@ -51,6 +51,7 @@ export interface Mission {
   rightAfter?: string;     // starts the moment this other task ends (same day), or not that day
   leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
+  timeBox?: boolean;       // its length is the goal itself (e.g. drawing): planned as set, never scaled from timers
   fitness?: boolean;       // part of the fitness plan: its own row, right after what's due today
   core?: boolean;          // floor routine ranked above deadline work (and the whole floor on the rest day)
   form?: 'measure';

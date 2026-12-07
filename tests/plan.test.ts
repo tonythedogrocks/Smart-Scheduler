@@ -109,7 +109,7 @@ describe('deadlines', () => {
     const s = fresh();
     s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = 150;
     const fc = forecast(s, NOW);
-    expect(fc.warns.some((w) => w.kind === 'pace')).toBe(true);
+    expect(fc.warns.some((w) => w.kind === 'caution' || w.kind === 'danger')).toBe(true);
     expect(tasks(layoutDay(s, fc, MON, NOW)).some((i) => i.missionId === 'course-lessons' && i.must === 'danger')).toBe(true);
   });
   it('waits for a grading period before the next step', () => {
@@ -148,7 +148,7 @@ describe('rest day', () => {
   });
   it('takes the least deadline work that saves a deadline, marked DANGER ZONE', () => {
     let used = false;
-    for (const u of [60, 70, 80, 90, 100, 110, 120]) {
+    for (const u of [60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300]) {
       const s = fresh();
       s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = u;
       const xs = tasks(plan(s, SUN)).filter((i) => s.missions.find((m) => m.id === i.missionId)?.kind === 'work');
@@ -159,12 +159,12 @@ describe('rest day', () => {
 });
 
 describe('later days', () => {
-  it('show DANGER ZONE on work for a deadline that misses at the usual pace', () => {
+  it('show CAUTION or DANGER ZONE on work for a deadline that misses at the usual pace', () => {
     const s = fresh();
     s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = 200;
     const fc = forecast(s, NOW);
     expect(fc.lateIds.length).toBeGreaterThan(0);
-    expect(tasks(layoutDay(s, fc, addDays(MON, 1), NOW)).some((i) => i.must === 'danger')).toBe(true);
+    expect(tasks(layoutDay(s, fc, addDays(MON, 1), NOW)).some((i) => i.must === 'danger' || i.must === 'caution')).toBe(true);
   });
 });
 

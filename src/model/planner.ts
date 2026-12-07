@@ -20,12 +20,12 @@ export interface PlanItem {
   done?: boolean; running?: boolean; now?: boolean; past?: boolean; logId?: string;
   /** FINAL SHOT: skipping it today loses a deadline even giving everything (Off Duty included);
    *  DANGER ZONE: at his usual pace it misses a deadline (or skipping it today makes it miss). */
-  must?: 'final' | 'danger';
+  must?: 'final' | 'danger' | 'caution';
   block?: Block;
 }
 /** One thing a day needs: a mission, how much of it, how important. */
 export interface Need { missionId: string; units: number; min: number; baseMin: number; row: number }
-export interface Warn { objectiveId: string; title: string; due: string; lands: string | null; kind: 'failure' | 'pace' }
+export interface Warn { objectiveId: string; title: string; due: string; lands: string | null; kind: 'failure' | 'danger' | 'caution' }
 export interface Forecast {
   today: string;
   /** deadline work per day, as the plan lays it out (dates from today) */
@@ -34,9 +34,11 @@ export interface Forecast {
   landing: Record<string, string | null>;
   warns: Warn[];
   /** today's tasks whose skipping costs a deadline: mission -> Objective title */
-  must: Record<string, { kind: 'final' | 'danger'; title: string }>;
+  must: Record<string, { kind: 'final' | 'danger' | 'caution'; title: string }>;
   /** deadlines that miss at his usual pace: their work on later days shows as DANGER ZONE */
   lateIds: string[];
+  /** deadlines that miss even at his best pace: their work on later days shows as DANGER ZONE (the rest of lateIds: CAUTION) */
+  dangerIds: string[];
   /** last day the forecast looks at: a deadline that doesn't land by then lands "after" it */
   horizon: string;
 }
@@ -125,7 +127,8 @@ const PRIOR_SHARE = 0.5;
  * How much of his free time he really spends on work: recent days he used this version of the app (days from the
  * old, level-capped app don't count), newest counting most. Starts from a modest guess until there are 5 days.
  */
-export function usualShare(s: State, today: string): number {
+/** best = his best pace: the average of his three best days in the last four weeks. */
+export function usualShare(s: State, today: string, best = false): number {
   const ids = workIds(s), xs: number[] = [];
   for (let i = 1; i <= 28 && xs.length < 14; i++) {
     const d = addDays(today, -i);
@@ -136,6 +139,7 @@ export function usualShare(s: State, today: string): number {
     if (free < 60) continue;
     xs.push(clamp(ls.filter((l) => ids.has(l.missionId)).reduce((a, l) => a + logMin(l), 0) / free, 0, 1));
   }
+  if (best) { const top = [...xs].sort((a, b) => b - a).slice(0, 3); return Math.max(top.length >= 3 ? top.reduce((a, b) => a + b, 0) / 3 : PRIOR_SHARE * 1.5, usualShare(s, today)); }
   if (!xs.length) return PRIOR_SHARE;
   let w = 0, t = 0;
   xs.forEach((x, i) => { const k = Math.pow(0.9, i); w += k; t += k * x; });
@@ -172,11 +176,11 @@ export function forecast(s: State, now: number): Forecast {
   const isDeadlineWork = (m: Mission) => m.kind === 'work' && !m.errand && !isBig(m) && deadlineObjs.some((o) => o.id === m.objectiveId);
 
   // ---- Each day: free minutes (whole plan), and what he usually gets done (realistic).
-  const share = usualShare(s, today);
+  const share = usualShare(s, today), bestShare = usualShare(s, today, true);
   const brk = s.settings.breakMin ?? 10;
   const exCap = exerciseCeiling(s, today).cap;
   const last = new Map(live.filter((m) => m.kind === 'habit').map((m) => [m.id, lastDone(s, m.id)]));
-  const days: { date: string; sab: boolean; free: number; max: number; real: number; floor: number; big: number; sabFree: number; sabReal: number }[] = [];
+  const days: { date: string; sab: boolean; free: number; max: number; real: number; best: number; floor: number; big: number; sabFree: number; sabReal: number; sabBest: number }[] = [];
   for (let t = 0; t <= H; t++) {
     const date = addDays(today, t), sab = isSabbath(s, date);
     const fx = fixedBlocks(s, date), from = t === 0 ? round5(minsOf(now)) : 0;
@@ -203,7 +207,8 @@ export function forecast(s: State, now: number): Forecast {
     }
     const workFree = Math.max(0, free - floor);
     const real = sab ? 0 : share * Math.max(0, workFree - hold); // today: what's left of today's free time
-    days.push({ date, sab, free: sab ? 0 : workFree, max: workFree + offMin, real, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0 });
+    const best = sab ? 0 : bestShare * Math.max(0, workFree - hold);
+    days.push({ date, sab, free: sab ? 0 : workFree, max: workFree + offMin, real, best, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0, sabBest: sab ? bestShare * Math.max(0, workFree - hold) : 0 });
   }
   let sunCap = 0; // minutes a rest day gives deadlines, only when that's what saves one
   const realW = days.map((d) => d.real);
@@ -223,7 +228,7 @@ export function forecast(s: State, now: number): Forecast {
    * then the big goals' share, then the buffer). 'plan': the whole free day. 'max': every free minute to deadlines.
    */
   type Sim = { units: Map<string, number>; doneIdx: Map<string, number>; alloc: Need[][] };
-  const simulate = (mode: 'real' | 'plan' | 'max', from = 0, startUnits = units0, startDone = done0): Sim => {
+  const simulate = (mode: 'real' | 'best' | 'plan' | 'max', from = 0, startUnits = units0, startDone = done0): Sim => {
     const units = new Map(startUnits), doneIdx = new Map(startDone), owed = new Map<string, number>(), alloc: Need[][] = [];
     const available = (m: Mission, t: number) => (!m.notBefore || addDays(today, t) >= m.notBefore) && (!m.onDate || m.onDate === addDays(today, t))
       && (m.afterNoWait || []).every((a) => !byId.get(a) || (doneIdx.get(a) ?? 1e9) <= t)
@@ -232,7 +237,7 @@ export function forecast(s: State, now: number): Forecast {
     for (let t = 0; t < from; t++) alloc.push([]);
     for (let t = from; t <= H; t++) {
       const d = days[t], out: Need[] = [], usedBy = new Map<string, number>();
-      let left = d.sab && mode !== 'max' ? Math.min(sunCap, mode === 'real' ? d.sabReal : d.sabFree) : mode === 'real' ? d.real : mode === 'max' ? d.max : d.free;
+      let left = d.sab && mode !== 'max' ? Math.min(sunCap, mode === 'real' ? d.sabReal : mode === 'best' ? d.sabBest : d.sabFree) : mode === 'real' ? d.real : mode === 'best' ? d.best : mode === 'max' ? d.max : d.free;
       const give = (o: Objective, amount: number, row: number) => {
         let ow = Math.min(remaining(o.id), (owed.get(o.id + row) || 0) + amount);
         for (let progressed = true; progressed;) {
@@ -278,7 +283,7 @@ export function forecast(s: State, now: number): Forecast {
             return [Math.max(paceShare(o, 0), catchUp), paceShare(o, BUFFER)];
           });
           order.forEach((o, i) => give(o, sh[i][0], 3));
-          if (mode === 'real') left -= Math.min(left, d.big); // the big goals take their share before getting ahead
+          if (mode === 'real' || mode === 'best') left -= Math.min(left, d.big); // the big goals take their share before getting ahead
           if (!d.sab) order.forEach((o, i) => give(o, Math.max(0, sh[i][1] - sh[i][0]), 5));
         }
       }
@@ -299,8 +304,9 @@ export function forecast(s: State, now: number): Forecast {
   {
     const due = deadlineObjs.filter((o) => diffDays(today, o.due!) <= H);
     const setCap = (c: number) => { sunCap = c; days.forEach((d, i) => { if (d.sab) realW[i] = Math.min(c, d.sabReal); }); };
-    const lateAt = (c: number) => { setCap(c); const r = simulate('real'); return due.filter((o) => late(r, o)).map((o) => o.id); };
-    const without = lateAt(0), top = Math.max(0, ...days.map((d) => d.sabReal));
+    // rest days: only to save a deadline that even his best pace misses without them (DANGER ZONE, never CAUTION)
+    const lateAt = (c: number) => { setCap(c); const r = simulate('best'); return due.filter((o) => late(r, o)).map((o) => o.id); };
+    const without = lateAt(0), top = Math.max(0, ...days.map((d) => d.sabBest));
     const saved = (c: number) => { const l = lateAt(c); return without.some((id) => !l.includes(id)) && l.every((id) => without.includes(id)); };
     if (without.length && top > 0 && saved(top)) {
       let lo = 0, hi = top;
@@ -308,7 +314,7 @@ export function forecast(s: State, now: number): Forecast {
       setCap(hi);
     } else setCap(0);
   }
-  const plan = simulate('plan'), real = simulate('real'), max = simulate('max');
+  const plan = simulate('plan'), real = simulate('real'), bestSim = simulate('best'), max = simulate('max');
   const landing: Record<string, string | null> = {};
   const warns: Warn[] = [];
   for (const o of objs) {
@@ -318,15 +324,16 @@ export function forecast(s: State, now: number): Forecast {
     if (diffDays(today, o.due) > H) continue;
     const dm = landOf(max, o);
     if (late(max, o)) warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: dm === null ? null : addDays(today, dm), kind: 'failure' });
-    else if (late(real, o)) warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: landing[o.id], kind: 'pace' });
+    else if (late(bestSim, o)) { const db = landOf(bestSim, o); warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: db === null ? null : addDays(today, db), kind: 'danger' }); }
+    else if (late(real, o)) warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: landing[o.id], kind: 'caution' });
   }
   // Today's deadline work. FINAL SHOT: skipped, the deadline is lost even giving everything from tomorrow (Off Duty too).
-  // DANGER ZONE: at his usual pace the deadline is missed, or would be if this is skipped today.
+  // DANGER ZONE: the same at his best pace. CAUTION: the same at his usual pace.
   const must: Forecast['must'] = {};
   const todayNeeds = plan.alloc[0] || [];
   if (todayNeeds.length) {
     const waits = (id: string, on: string, seen = new Set<string>()): boolean => { if (seen.has(id)) return false; seen.add(id); const m = byId.get(id); return [...(m?.after || []), ...(m?.afterNoWait || [])].some((a) => a === on || waits(a, on, seen)); };
-    const after = (mode: 'real' | 'max', drop?: string) => {
+    const after = (mode: 'real' | 'best' | 'max', drop?: string) => {
       const u = new Map(units0), dn = new Map(done0);
       for (const n of todayNeeds) {
         if (drop && (n.missionId === drop || waits(n.missionId, drop))) continue;
@@ -334,19 +341,22 @@ export function forecast(s: State, now: number): Forecast {
       }
       return simulate(mode, 1, u, dn);
     };
-    const baseMax = after('max'), baseReal = after('real');
+    const baseMax = after('max'), baseBest = after('best'), baseReal = after('real');
     for (const id of new Set(todayNeeds.map((n) => n.missionId))) {
       const o = deadlineObjs.find((x) => x.id === byId.get(id)?.objectiveId)!;
       const obs = [o, ...objs.filter((x) => x.dependsOn?.includes(o.id))].filter((x) => x.due && diffDays(today, x.due) <= H);
-      const lostMax = after('max', id), lostReal = after('real', id);
+      const lostMax = after('max', id), lostBest = after('best', id), lostReal = after('real', id);
       const fin = obs.find((ob) => !late(baseMax, ob) && late(lostMax, ob));
       if (fin) { must[id] = { kind: 'final', title: fin.title }; continue; }
-      const dz = obs.find((ob) => late(baseReal, ob) || late(lostReal, ob));
-      if (dz) must[id] = { kind: 'danger', title: dz.title };
+      const dz = obs.find((ob) => late(baseBest, ob) || late(lostBest, ob));
+      if (dz) { must[id] = { kind: 'danger', title: dz.title }; continue; }
+      const ca = obs.find((ob) => late(baseReal, ob) || late(lostReal, ob));
+      if (ca) must[id] = { kind: 'caution', title: ca.title };
     }
   }
   const lateIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(real, o)).map((o) => o.id);
-  const v: Forecast = { today, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds, horizon: days[H].date };
+  const dangerIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(bestSim, o)).map((o) => o.id);
+  const v: Forecast = { today, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds, dangerIds, horizon: days[H].date };
   memo = { k, v };
   return v;
 }
@@ -448,8 +458,12 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const byId = new Map(s.missions.map((m) => [m.id, m]));
   const items: PlanItem[] = fixed.map((b) => ({ key: b.key, start: b.start, end: b.end, title: b.title, sub: b.sub, kind: 'fixed' as const, block: b, past: b.end <= nowMin && b.kind !== 'note' && !(morningOpen && b.key === 'f:morning') }));
   /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
-  const lateWork = (id: string) => { const m = byId.get(id); return !!m && m.kind === 'work' && !m.errand && [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)].some((x) => fc.lateIds.includes(x)); };
-  const tagOf = (id: string, row?: number): PlanItem['must'] => fc.must[id]?.kind ?? (row === R.final || row === R.danger || lateWork(id) ? 'danger' : undefined);
+  const lateTag = (id: string): PlanItem['must'] => {
+    const m = byId.get(id); if (!m || m.kind !== 'work' || m.errand) return undefined;
+    const ids = [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)];
+    return ids.some((x) => fc.dangerIds.includes(x)) ? 'danger' : ids.some((x) => fc.lateIds.includes(x)) ? 'caution' : undefined;
+  };
+  const tagOf = (id: string, row?: number): PlanItem['must'] => fc.must[id]?.kind ?? lateTag(id) ?? (row === R.final || row === R.danger ? 'danger' : undefined);
   const occ = new Map<string, number>();
   const keyFor = (id: string) => { const n = occ.get(id) || 0; occ.set(id, n + 1); return `m:${id}:${n}`; };
   const label = (m: Mission, min: number, units: number, skip = 0) => {
@@ -544,10 +558,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   // deadline work, in blocks no longer than each task allows
   for (const n of fc.days.find((d) => d.date === date)?.needs || []) {
     const m = byId.get(n.missionId); if (!m) continue;
-    // later days: work for a deadline that misses at his usual pace (or one that depends on it) is DANGER ZONE
-    const inDanger = () => [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)].some((id) => fc.lateIds.includes(id));
-    const tag = isToday ? fc.must[m.id]?.kind : inDanger() ? 'danger' : undefined;
-    // on a rest day, deadline work is only there because it's what saves a deadline: DANGER ZONE
+    const tag = isToday ? fc.must[m.id]?.kind : lateTag(m.id);
+    // on a rest day, deadline work is only there because it's what saves a deadline even at his best pace: DANGER ZONE
+    // (CAUTION work ranks with the rest of the deadline work)
     const row = n.row === 5 ? R.ahead : tag === 'final' ? R.final : tag === 'danger' || sab ? R.danger : R.deadline;
     if (sab && row > R.danger) continue;
     const per = n.min / n.units, max = Math.max(1, m.maxBlockUnits || n.units);

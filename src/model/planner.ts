@@ -95,6 +95,7 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
   return s.missions.filter((m) => {
     if (m.kind !== 'habit' || m.archived || m.inMorning) return false;
     if (m.notBefore && date < m.notBefore) return false;
+    if (m.untilDone && s.missions.some((x) => x.id === m.untilDone && x.kind === 'work' && (x.unitsLeft ?? 0) <= 0)) return false; // stops once that's done
     if (m.days && !m.days.includes(weekday(date))) return false;
     if (m.everyDays && m.everyDays > 1) { const ld = last ? last.get(m.id) ?? null : lastDone(s, m.id, date); if (ld && diffDays(ld, date) < m.everyDays) return false; }
     return true;

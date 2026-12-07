@@ -193,7 +193,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
 /** Free intervals between the morning routine and Off Duty. */
 /** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */
 export function morningAddOns(s: State, date: string) {
-  return s.missions.filter((m) => m.inMorning && !m.archived && (!m.notBefore || date >= m.notBefore)
+  return s.missions.filter((m) => m.inMorning && !m.archived && !(m.skipOn || []).includes(date) && (!m.notBefore || date >= m.notBefore)
     && (!m.everyDays || !m.notBefore || Math.round((parseD(date).getTime() - parseD(m.notBefore).getTime()) / 86400000) % m.everyDays === 0));
 }
 

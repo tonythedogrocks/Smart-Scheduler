@@ -192,7 +192,9 @@ export function forecast(s: State, now: number): Forecast {
     let floor = 0;
     for (const m of habitsDue(s, date, last)) {
       if (t === 0 && s.logs.some((l) => l.missionId === m.id && l.date === date && l.done)) continue;
-      if (isFloor(m) || m.notFloor) floor += unit(m);
+      // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not leisure,
+      // not the rest of the floor, and not anything skipped that day)
+      if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date)) floor += unit(m);
       if (t > 0 && m.everyDays) last.set(m.id, date);
     }
     // the big goals' share of a day (their weekly targets spread over the week)
@@ -210,7 +212,8 @@ export function forecast(s: State, now: number): Forecast {
     const best = sab ? 0 : bestShare * Math.max(0, workFree - hold);
     days.push({ date, sab, free: sab ? 0 : workFree, max: workFree + offMin, real, best, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0, sabBest: sab ? bestShare * Math.max(0, workFree - hold) : 0 });
   }
-  let sunCap = 0; // minutes a rest day gives deadlines, only when that's what saves one
+  let sunCap = 0;
+  const pushAll = new Set<string>(); // deadlines in DANGER ZONE or worse: the plan gives them every minute they can use // minutes a rest day gives deadlines, only when that's what saves one
   const realW = days.map((d) => d.real);
   const avgW = realW.reduce((a, b) => a + b, 0) / Math.max(1, realW.length);
   const safeOf = (o: Objective, extra: number) => {
@@ -282,7 +285,8 @@ export function forecast(s: State, now: number): Forecast {
             ahead += rem;
             return [Math.max(paceShare(o, 0), catchUp), paceShare(o, BUFFER)];
           });
-          order.forEach((o, i) => give(o, sh[i][0], 3));
+          // a deadline that misses even at his best pace takes all the time it can use (DANGER ZONE outranks what's below it)
+          order.forEach((o, i) => give(o, mode === 'plan' && pushAll.has(o.id) ? 1e9 : sh[i][0], 3));
           if (mode === 'real' || mode === 'best') left -= Math.min(left, d.big); // the big goals take their share before getting ahead
           if (!d.sab) order.forEach((o, i) => give(o, Math.max(0, sh[i][1] - sh[i][0]), 5));
         }
@@ -314,7 +318,9 @@ export function forecast(s: State, now: number): Forecast {
       setCap(hi);
     } else setCap(0);
   }
-  const plan = simulate('plan'), real = simulate('real'), bestSim = simulate('best'), max = simulate('max');
+  const real = simulate('real'), bestSim = simulate('best'), max = simulate('max');
+  for (const o of deadlineObjs) if (diffDays(today, o.due!) <= H && late(bestSim, o)) pushAll.add(o.id);
+  const plan = simulate('plan');
   const landing: Record<string, string | null> = {};
   const warns: Warn[] = [];
   for (const o of objs) {

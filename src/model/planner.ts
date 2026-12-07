@@ -586,7 +586,16 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (m.archived || m.kind === 'habit' || m.kind === 'chore' || m.errand || (m.notBefore && date < m.notBefore) || waitsOnOpen(m)) continue;
     if (m.kind === 'work' && unitsLeftNow(m) <= 0) continue;
     const isDl = m.kind === 'work' && !isBig(m) && !!s.objectives.find((o) => o.id === m.objectiveId)?.due;
-    if (isDl) { extra.push(m); continue; }
+    if (isDl) {
+      // today, work for a DANGER ZONE deadline also stands by at its rank, to fill any time the planned work couldn't use
+      // (e.g. a 90-min practice test with only an hour free); what doesn't fit goes on to fill the day like other extras
+      if (isToday && (lateTag(m.id) === 'danger' || fc.must[m.id]?.kind === 'danger' || fc.must[m.id]?.kind === 'final')) {
+        const planned = needs.filter((x) => x.missionId === m.id).reduce((x, n) => x + n.units, 0);
+        const room = Math.min(unitsLeftNow(m) - planned, Math.floor((m.dailyCapMin || 180) / unit(m)) - planned);
+        for (let left = room, max = Math.max(1, m.maxBlockUnits || 1); left > 0; left -= max) { const u = Math.min(max, left); add(m, R.danger, u, u * unit(m)); }
+      }
+      extra.push(m); continue;
+    }
     const target = isBig(m) ? weeklyTarget(s, m, date, exCap) : m.weeklyMin || 0;
     const counted = isBig(m) && m.pace ? m.pace.count.filter((id) => byId.get(id)?.kind !== 'habit') : [m.id];
     const todayDone = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.end > 0).reduce((a, l) => a + logMin(l), 0);

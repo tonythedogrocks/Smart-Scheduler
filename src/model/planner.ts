@@ -299,9 +299,10 @@ export function forecast(s: State, now: number): Forecast {
   const landOf = (x: Sim, o: Objective, seen = new Set<string>()): number | null => {
     if (seen.has(o.id)) return null; seen.add(o.id);
     let d = -1e9;
-    for (const m of live) if (m.objectiveId === o.id && m.kind === 'work') { const i = x.doneIdx.get(m.id); if (i === undefined) return null; d = Math.max(d, i); }
+    // only the deadline work it plans counts (one-off errands and work it no longer tracks don't hold it back)
+    for (const m of live) if (m.objectiveId === o.id && isDeadlineWork(m)) { const i = x.doneIdx.get(m.id); if (i === undefined) return null; d = Math.max(d, i); }
     for (const id of o.dependsOn || []) { const p = s.objectives.find((y) => y.id === id); if (p && !p.done) { const v = landOf(x, p, seen); if (v === null) return null; d = Math.max(d, v); } }
-    return d === -1e9 ? null : d;
+    return d === -1e9 ? 0 : d; // nothing left to plan for it: on track
   };
   const late = (x: Sim, o: Objective) => { const d = landOf(x, o), due = diffDays(today, o.due!); return d === null ? due <= H : d > due; };
 
@@ -325,7 +326,7 @@ export function forecast(s: State, now: number): Forecast {
   const landing: Record<string, string | null> = {};
   const warns: Warn[] = [];
   for (const o of objs) {
-    if (!o.due || (!live.some((m) => m.objectiveId === o.id && m.kind === 'work') && !o.dependsOn?.length)) continue;
+    if (!o.due || (!live.some((m) => m.objectiveId === o.id && isDeadlineWork(m)) && !o.dependsOn?.length)) continue;
     const d = landOf(real, o);
     landing[o.id] = d === null ? null : addDays(today, Math.max(0, d));
     if (diffDays(today, o.due) > H) continue;

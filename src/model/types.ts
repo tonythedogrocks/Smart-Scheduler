@@ -47,6 +47,8 @@ export interface Mission {
   days?: number[];         // habit: only on these weekdays
   rotation?: { title: string; detail: string }[]; // practice: sessions done in turn (A, B, C...)
   notFloor?: boolean;      // habit that isn't part of the day's floor
+  nth?: number[];          // with days: only these weeks of the month (1-5; 5 = last)
+  atBedtime?: boolean;     // done inside the bedtime routine on its days (cadence like inMorning, or weekdays / weeks of the month), which starts earlier by its minutes
   inMorning?: boolean;     // done inside the morning routine on its days (every `everyDays` from `notBefore`), which runs longer by its minutes
   rightAfter?: string;     // starts the moment this other task ends (same day), or not that day
   leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals

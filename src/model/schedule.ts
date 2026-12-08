@@ -64,7 +64,7 @@ export function wakeFor(s: State, date: string, withLate = true): number {
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
 export function bedPrepFor(s: State, date: string): number {
   // bedtime follows when he's meant to get up, not a what-if late start
-  return s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false));
+  return s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false)) - bedtimeExtras(s, date);
 }
 
 const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;
@@ -185,15 +185,19 @@ export function fixedBlocks(s: State, date: string): Block[] {
   }
   const shift = s.days[date]?.sleepShift;
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
-  const inBed = prep + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
+  const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 /** Free intervals between the morning routine and Off Duty. */
 /** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */
-export function morningAddOns(s: State, date: string) {
-  return s.missions.filter((m) => m.inMorning && !m.archived && !(m.skipOn || []).includes(date) && (!m.notBefore || date >= m.notBefore)
+export function morningAddOns(s: State, date: string) { return addOns(s, date, 'morning'); }
+/** Extras folded into the bedtime routine on their days: it starts that much earlier, bedtime itself stays put. */
+export const bedtimeExtras = (s: State, date: string) => addOns(s, date, 'bed').reduce((x, m) => x + m.minutes, 0);
+function addOns(s: State, date: string, where: 'morning' | 'bed') {
+  return s.missions.filter((m) => (where === 'morning' ? m.inMorning : m.atBedtime) && !m.archived && !(m.skipOn || []).includes(date) && (!m.notBefore || date >= m.notBefore)
+    && (!m.days || m.days.includes(weekday(date))) && (!m.nth || inWeeks(date, m.nth))
     && (!m.everyDays || !m.notBefore || Math.round((parseD(date).getTime() - parseD(m.notBefore).getTime()) / 86400000) % m.everyDays === 0));
 }
 

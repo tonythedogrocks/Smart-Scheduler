@@ -575,7 +575,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     for (let left = n.units; left > 0; left -= max) { const u = Math.min(max, left); add(m, row, u, u * per); }
   }
   // the big goals, up to their weekly targets; others up to theirs
-  const capOf = (m: Mission) => Math.max(m.dailyCapMin || 0, ...Object.values(m.capByLevel || {})) || 120;
+  // deadline work has no daily ceiling (the ranking decides); practice keeps its own (e.g. drawing's)
+  const capOf = (m: Mission) => m.kind === 'work' && !isBig(m) ? (m.dailyCapMin || 1e9) : Math.max(m.dailyCapMin || 0, ...Object.values(m.capByLevel || {})) || 120;
   // waits on a task that isn't finished, or whose waiting period (e.g. grading) hasn't run out by this date
   const waitsOnOpen = (m: Mission) => [...(m.after || []).map((a) => [a, 1] as const), ...(m.afterNoWait || []).map((a) => [a, 0] as const)].some(([a, w]) => {
     const p = byId.get(a); if (!p || p.kind !== 'work') return false;
@@ -592,7 +593,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       // (e.g. a 90-min practice test with only an hour free); what doesn't fit goes on to fill the day like other extras
       if (isToday && (lateTag(m.id) === 'danger' || fc.must[m.id]?.kind === 'danger' || fc.must[m.id]?.kind === 'final')) {
         const planned = needs.filter((x) => x.missionId === m.id).reduce((x, n) => x + n.units, 0);
-        const room = Math.min(unitsLeftNow(m) - planned, Math.floor((m.dailyCapMin || 180) / unit(m)) - planned);
+        const room = Math.min(unitsLeftNow(m) - planned, Math.floor((m.dailyCapMin || 1e9) / unit(m)) - planned);
         for (let left = room, max = Math.max(1, m.maxBlockUnits || 1); left > 0; left -= max) { const u = Math.min(max, left); add(m, R.danger, u, u * unit(m)); }
       }
       extra.push(m); continue;

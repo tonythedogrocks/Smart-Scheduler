@@ -792,12 +792,19 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     for (const m of s.missions) {
       if (m.kind !== 'chore' || m.archived) continue;
       const steps = m.steps?.length ? [...m.steps] : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
-      const ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
+      let ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
+      // a load started on an earlier day and not finished carries over: its remaining steps come first, from the start of today
+      let carried = false;
+      if (!ls.some((l) => l.step === 0)) {
+        const start = s.logs.filter((l) => l.missionId === m.id && l.step === 0 && l.done && l.date < date && l.date >= addDays(date, -3)).sort((x, y) => y.start - x.start)[0];
+        const cyc = start ? s.logs.filter((l) => l.missionId === m.id && l.step !== undefined && l.date >= start.date && l.date <= date && l.start >= start.start) : [];
+        if (start && !cyc.some((l) => l.done && l.step === steps.length - 1)) { ls = cyc; carried = true; }
+      }
       const doneAt = new Map<number, number>();
-      for (const l of ls) if (l.done) doneAt.set(l.step!, Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)));
+      for (const l of ls) if (l.done) doneAt.set(l.step!, l.date === date ? Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)) : 0);
       if (doneAt.has(steps.length - 1)) continue;
       const first = ls.filter((l) => l.step === 0).sort((x, y) => x.start - y.start)[0];
-      let anchor = first ? minsOf(first.start) : run?.missionId === m.id && run.step === 0 ? minsOf(run.startedAt) : -1;
+      let anchor = carried ? 0 : first ? minsOf(first.start) : run?.missionId === m.id && run.step === 0 ? minsOf(run.startedAt) : -1;
       if (anchor < 0) {
         const due = choreDue(s, m);
         if (!due || due > date) continue;

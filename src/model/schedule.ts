@@ -150,7 +150,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
       out.push({ key: `f:${meal}`, start: want, end: want, title: `${title} out`, sub: "About 1 h · can't be home in the window", kind: 'note', meal, blocking: false });
       return -1;
     }
-    out.push({ key: `f:${meal}`, start: at, end: at + len, title, sub: meal === 'dinner' && s.settings.dinnerNote ? `${len} min · ${s.settings.dinnerNote}` : `${len} min`, kind: 'meal', meal, blocking: true });
+    out.push({ key: `f:${meal}`, start: at, end: at + len, title, sub: meal === 'dinner' && s.settings.dinnerNote && !(day.cook && day.cook !== 'family') ? `${len} min · ${s.settings.dinnerNote}` : `${len} min`, kind: 'meal', meal, blocking: true });
     const tailOk = tail > 0 && free(at + len, tail);
     if (tailOk) tailFits.add(meal);
     busy.push([at, at + len + (tailOk ? tail : 0)]);
@@ -163,6 +163,9 @@ export function fixedBlocks(s: State, date: string): Block[] {
   let dinnerWant = day.dinnerAt ?? learnedDinner(s, date) ?? st.dinnerAt;
   const fam = day.cook === 'family';
   const cookLen = day.cookMin ?? cookMinutes(s, fam); // this day's own guess wins
+  // cooking for himself: dinner isn't tied to the family's time, so it waits the full gap after lunch
+  const own = day.cook && !fam;
+  if (own && lunchEnd > 0) dinnerWant = Math.max(dinnerWant, lunchEnd + (st.bigMealGap ?? 180));
   if (day.cook) {
     const cs = day.cookStart !== undefined ? minsOf(day.cookStart) : day.cookAt ?? dinnerWant - cookLen;
     const ce = day.cookEnd !== undefined ? minsOf(day.cookEnd) : cs + cookLen;

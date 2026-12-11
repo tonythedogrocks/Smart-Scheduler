@@ -490,7 +490,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   for (const l of s.logs.filter((x) => x.date === date && x.done && x.end > 0).sort((a, b) => a.start - b.start)) {
     const m = byId.get(l.missionId); if (!m) continue;
     const stepT = l.step !== undefined ? m.steps?.[l.step]?.title : undefined;
-    items.push({ key: l.step !== undefined ? `c:${m.id}:${l.step}` : keyFor(m.id), start: minsOf(l.start), end: Math.max(minsOf(l.start) + 1, minsOf(l.end)), title: stepT || m.title, sub: `${Math.max(1, Math.round((l.end - l.start) / 60000))} min`, detail: m.note, kind: 'mission', missionId: m.id, done: true, logId: l.id });
+    items.push({ key: l.step !== undefined ? `c:${m.id}:${l.step}` : `l:${l.id}`, start: minsOf(l.start), end: Math.max(minsOf(l.start) + 1, minsOf(l.end)), title: stepT || m.title, sub: `${Math.max(1, Math.round((l.end - l.start) / 60000))} min`, detail: m.note, kind: 'mission', missionId: m.id, done: true, logId: l.id });
   }
   if (date < today || tIdx > 14) return items.sort((a, b) => a.start - b.start);
 

@@ -29,7 +29,7 @@ function panelOf(s: State, it: PlanItem, date: string, isToday: boolean): PanelV
     h: b!.kind === 'note' ? (b!.meal === 'lunch' ? 'LUNCH' : 'DINNER') : it.now && isToday ? 'NOW' : fmtT(it.start),
     done: b!.key === 'f:morning' ? !!day.morningEnd : b!.key.startsWith('f:dishes') ? day.dishes?.[b!.key === 'f:dishes1' ? 'lunch' : 'dinner']?.end !== undefined : b!.key === 'f:cook' ? !!day.cookEnd : !!b!.ate,
     act: b!.key === 'f:cook' ? 'cook' : b!.key.startsWith('f:dishes') ? 'dishes' : b!.key === 'f:morning' ? 'morning' : b!.kind === 'meal' || b!.kind === 'note' ? 'meal' : b!.evtId ? (s.events.find((e) => e.id === b!.evtId)?.choices && b!.kind === 'event' ? 'choice' : 'event') : 'info',
-    d: b!.kind === 'offduty' ? 'Rest counts. It feeds tomorrow.' : undefined,
+    d: b!.kind === 'offduty' ? 'Rest counts. It feeds tomorrow.' : b!.detail,
   };
 }
 

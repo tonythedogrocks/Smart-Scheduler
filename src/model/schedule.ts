@@ -3,7 +3,7 @@ import { addDays, dateOf, fmtT, minsOf, parseD, weekStart, weekday } from './tim
 import { cookMinutes } from './learn';
 
 export interface Block {
-  key: string; start: number; end: number; title: string; sub?: string;
+  key: string; start: number; end: number; title: string; sub?: string; detail?: string;
   kind: 'routine' | 'meal' | 'event' | 'travel' | 'offduty' | 'sleep' | 'note';
   evtId?: string; meal?: 'lunch' | 'dinner'; blocking: boolean; ate?: boolean; big?: boolean;
 }
@@ -187,7 +187,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
   const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
   const extras = bedAddOns(s, date);
-  out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', sub: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
+  out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }

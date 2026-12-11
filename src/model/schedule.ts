@@ -186,6 +186,8 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const shift = s.days[date]?.sleepShift;
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
   const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
+  const extras = bedAddOns(s, date);
+  out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', sub: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
@@ -193,6 +195,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
 /** Free intervals between the morning routine and Off Duty. */
 /** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */
 export function morningAddOns(s: State, date: string) { return addOns(s, date, 'morning'); }
+export function bedAddOns(s: State, date: string) { return addOns(s, date, 'bed'); }
 /** Extras folded into the bedtime routine on their days: it starts that much earlier, bedtime itself stays put. */
 export const bedtimeExtras = (s: State, date: string) => addOns(s, date, 'bed').reduce((x, m) => x + m.minutes, 0);
 function addOns(s: State, date: string, where: 'morning' | 'bed') {

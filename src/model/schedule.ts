@@ -108,7 +108,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const dishToday = st.dishDays.includes(weekday(date)) || !!day.dishDuty;
   const dish = dishToday ? dishLen : 0;
   // tail: time that must follow the meal right away (dishes), so the meal is placed where both fit
-  const place = (meal: 'lunch' | 'dinner', want: number, len: number, lo: number, hi: number, tail = 0) => {
+  const place = (meal: 'lunch' | 'dinner', want: number, len: number, lo: number, hi: number, tail = 0, early?: number) => {
     const title = meal === 'lunch' ? 'Lunch' : 'Dinner';
     // a confirmed meal sits exactly where it happened
     // eaten at an event that day: no meal at home, just a note on the timeline
@@ -146,6 +146,11 @@ export function fixedBlocks(s: State, date: string): Block[] {
         }
       }
     }
+    // rather than eating out, eat at home earlier than usual (the time comes out of work): the latest free time from `early` on
+    if (at < 0 && early !== undefined) for (const n of tail ? [need, len] : [len]) {
+      for (let t = Math.min(want, hi); at < 0 && t >= early; t -= 5) if (free(t, n)) at = t;
+      if (at >= 0) break;
+    }
     if (at < 0) {
       out.push({ key: `f:${meal}`, start: want, end: want, title: `${title} out`, sub: "About 1 h · can't be home in the window", kind: 'note', meal, blocking: false });
       return -1;
@@ -158,7 +163,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   };
   // lunch at least 3 hours after breakfast: a late morning pushes it later (and stretches its window)
   const lunchWant = Math.max(day.lunchAt ?? st.lunchAt, morningEnd + 180);
-  const lunchEnd = place('lunch', lunchWant, day.lunchMin ?? st.lunchMin, Math.max(660, morningEnd + 180 > (day.lunchAt ?? st.lunchAt) ? lunchWant : 660), Math.max(870, lunchWant + 150), dish);
+  const lunchEnd = place('lunch', lunchWant, day.lunchMin ?? st.lunchMin, Math.max(660, morningEnd + 180 > (day.lunchAt ?? st.lunchAt) ? lunchWant : 660), Math.max(870, lunchWant + 150), dish, Math.round(morningEnd / 5) * 5);
   // Cooking: a block right before dinner that turns into dinner when it's done.
   let dinnerWant = day.dinnerAt ?? learnedDinner(s, date) ?? st.dinnerAt;
   const fam = day.cook === 'family';
@@ -173,7 +178,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
     out.push({ key: 'f:cook', start: cs, end: ce, title: fam ? 'Cooking for the family' : 'Cooking dinner', sub: day.cookEnd ? `${Math.round(ce - cs)} min` : `about ${cookLen} min · dinner right after`, kind: 'routine', blocking: true });
     busy.push([cs, ce]);
   }
-  const dinnerEnd = place('dinner', dinnerWant, day.dinnerMin ?? st.dinnerMin, 1020, 1230, dish);
+  const dinnerEnd = place('dinner', dinnerWant, day.dinnerMin ?? st.dinnerMin, 1020, 1230, dish, Math.max(lunchEnd, morningEnd));
   const dishBlock = (key: string, meal: 'lunch' | 'dinner', after: number, label: string): Block => {
     const r = day.dishes?.[meal];
     const a = r ? minsOf(r.start) : after, e = r?.end !== undefined ? Math.max(a + 1, minsOf(r.end)) : a + dishLen;

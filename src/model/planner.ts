@@ -720,6 +720,19 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (!chores && n.row > R.final) { placeChores(); chores = true; }
     const m = byId.get(n.missionId)!;
     if ([...allDeps(m.id)].some((d) => unplaced.has(d))) { unplaced.add(m.id); continue; }
+    // DANGER ZONE and FINAL SHOT work takes the earliest time it can, splitting across gaps (15 min or more),
+    // so no gap ahead of it is left to lower-ranked tasks
+    if ((n.row === R.final || n.row === R.danger) && m.kind === 'work' && n.units >= 2 && !m.travel) {
+      let left = n.units;
+      const per = n.min / n.units;
+      while (left > 0) {
+        let pick: { a: number; u: number } | null = null;
+        for (let u = left; u >= 1 && u * per >= 15; u--) { const g = best(m, Math.round(u * per), n.row); if (g && (!pick || g.a < pick.a)) pick = { a: g.a, u }; }
+        if (!pick) break;
+        placeAt(m, pick.a, Math.round(pick.u * per), pick.u, n.row); left -= pick.u;
+      }
+      if (left < n.units) { if (left > 0) unplaced.add(m.id); continue; }
+    }
     let got = best(m, n.min, n.row);
     // FINAL SHOT work that doesn't fit anywhere else may take Off Duty time
     if (!got && n.row === R.final) {

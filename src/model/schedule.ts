@@ -64,7 +64,10 @@ export function wakeFor(s: State, date: string, withLate = true): number {
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
 export function bedPrepFor(s: State, date: string): number {
   // bedtime follows when he's meant to get up, not a what-if late start
-  return s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false)) - bedtimeExtras(s, date);
+  const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false)) - bedtimeExtras(s, date);
+  // out late: Off Duty starts once he's home (bedtime moves later, the night is shorter)
+  const home = Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
+  return Math.max(prep, home + (s.days[date]?.offDutyMin ?? s.settings.offDutyMin));
 }
 
 const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;

@@ -208,10 +208,10 @@ export function forecast(s: State, now: number): Forecast {
       hold = Math.max(0, expectedBusy(s, today, weekday(date)) - known);
       if (holidayName(date) && !eventsOn(s, date).some((e) => e.date)) hold = Math.max(hold, free / 2);
     }
-    const workFree = Math.max(0, free - floor);
+    const workFree = Math.max(0, free - floor); // FINAL SHOT's every-free-hour count also leaves out the plans that usually come up (hold)
     const real = sab ? 0 : share * Math.max(0, workFree - hold); // today: what's left of today's free time
     const best = sab ? 0 : bestShare * Math.max(0, workFree - hold);
-    days.push({ date, sab, free: sab ? 0 : workFree, max: workFree + offMin, real, best, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0, sabBest: sab ? bestShare * Math.max(0, workFree - hold) : 0 });
+    days.push({ date, sab, free: sab ? 0 : workFree, max: Math.max(0, workFree + offMin - hold), real, best, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0, sabBest: sab ? bestShare * Math.max(0, workFree - hold) : 0 });
   }
   let sunCap = 0;
   const pushAll = new Set<string>(); // deadlines in DANGER ZONE or worse: the plan gives them every minute they can use // minutes a rest day gives deadlines, only when that's what saves one

@@ -541,7 +541,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const sessionDays = (m: Mission, target: number, w: string) => {
     const wd: string[] = []; for (let d = w; weekStart(d) === w; d = addDays(d, 1)) if (!isSabbath(s, d)) wd.push(d);
     const n = wd.length, S = Math.max(1, Math.round(target / m.minutes)); // sessions as planned (not as timed)
-    return wd.filter((_, q) => Math.floor(((q + 1) * S) / n) - Math.floor((q * S) / n) > 0);
+    return wd.filter((_, q) => Math.ceil(((q + 1) * S) / n - 1e-9) - Math.ceil((q * S) / n - 1e-9) > 0); // first session at the start of the week
   };
   const sessionDue = (m: Mission, target: number, w: string, d: string) => sessionDays(m, target, w).includes(d);
   const daysLeftInWeek = () => { let n = 0; for (let d = date; weekStart(d) === ws; d = addDays(d, 1)) if (!isSabbath(s, d)) n++; return Math.max(1, n); };
@@ -613,7 +613,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       // never three days in a row (counting sessions done before and the ones planned after)
       const lifted = (d: string) => d < date ? s.logs.some((l) => l.missionId === m.id && l.done && l.date === d) : sessionDue(m, target, weekStart(d), d);
       const [y2, y1, t1, t2] = [-2, -1, 1, 2].map((k) => lifted(addDays(date, k)));
-      const third = (y2 && y1) || (y1 && t1) || (t1 && t2);
+      // restBetween: never on two days in a row (a session yesterday, done or planned, means none today)
+      const third = m.restBetween ? y1 : (y2 && y1) || (y1 && t1) || (t1 && t2);
       min = !todayDone && !third && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead)) ? u1 : 0;
     }
     if (min >= Math.min(15, u1) * 0.6) {
@@ -738,6 +739,23 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (!got && n.row === R.final) {
       const off = fixed.find((b) => b.kind === 'offduty');
       if (off) { const keep = slots; slots = [...slots, [Math.max(off.start, round5(nowMin)), off.end] as [number, number]]; got = best(m, n.min, n.row); if (!got) slots = keep; }
+    }
+    // still no room: move one task already on the clock to another time, if that's what lets this one fit
+    if (!got && n.row <= R.danger) {
+      const movable = items.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId && !i.key.startsWith('c:') && i.missionId !== m.id);
+      for (const it of movable) {
+        const keep = { slots, items: [...items], used: new Map(used) };
+        items.splice(items.indexOf(it), 1);
+        slots = [...slots, [it.start, it.end] as [number, number]].sort((x, y) => x[0] - y[0]).reduce((acc, [x, y]) => { const l = acc[acc.length - 1]; if (l && x <= l[1]) l[1] = Math.max(l[1], y); else acc.push([x, y]); return acc; }, [] as [number, number][]);
+        const g = best(m, n.min, n.row);
+        if (g) {
+          placeAt(m, g.a, n.min, n.units, n.row);
+          const mo = byId.get(it.missionId!)!, len = it.end - it.start, g2 = best(mo, len, R.due);
+          if (g2) { carve(g2.a, len); items.push({ ...it, start: g2.a, end: g2.a + len }); got = g; break; }
+        }
+        slots = keep.slots; items.length = 0; items.push(...keep.items); used.clear(); keep.used.forEach((v, k) => used.set(k, v));
+      }
+      if (got) continue;
     }
     if (got) { placeAt(m, got.a, n.min, n.units, n.row); continue; }
     // a task that can run shorter (down to its minimum) takes the longest stretch it fits in

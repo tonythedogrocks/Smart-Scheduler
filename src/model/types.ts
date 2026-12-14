@@ -45,6 +45,7 @@ export interface Mission {
   window?: [number, number]; // earliest start and latest finish, travel included (minutes from midnight)
   errand?: boolean;        // one-off errand: planned on good days, then gone
   days?: number[];         // habit: only on these weekdays
+  restBetween?: boolean;   // session goal: never on two days in a row
   rotation?: { title: string; detail: string }[]; // practice: sessions done in turn (A, B, C...)
   notFloor?: boolean;      // habit that isn't part of the day's floor
   nth?: number[];          // with days: only these weeks of the month (1-5; 5 = last)

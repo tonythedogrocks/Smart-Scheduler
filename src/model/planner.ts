@@ -44,8 +44,9 @@ export interface Forecast {
 }
 
 /** The ranking, most important first. */
-const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, deadline: 6, floor: 7, big: 8, leisure: 9, ahead: 10, minor: 11, extra: 12 };
+const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, big: 8, leisure: 9, ahead: 10, minor: 11, extra: 12 };
 const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 8, 2];
+const wt = (row: number) => WEIGHT[row] ?? (WEIGHT[Math.floor(row)] + WEIGHT[Math.ceil(row)]) / 2;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const round5 = (x: number) => Math.ceil(x / 5) * 5;
 export const GRACE = 5;
@@ -552,6 +553,19 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
 
   // ---- What the day needs, with its row.
   const needs: Need[] = [];
+  // DANGER ZONE severity: the share of the remaining work that misses its due date even at the best pace (worst deadline)
+  const severity = Math.max(0, ...fc.warns.map((w) => w.kind === 'failure' || (w.kind === 'danger' && !w.lands) ? 1
+    : w.kind === 'danger' ? Math.max(0, diffDays(w.due, w.lands!)) / Math.max(1, diffDays(today, w.lands!)) : 0));
+  /** A core habit with a fade curve stays above DANGER ZONE on a share of days that drops as severity rises: above today
+   * when it was done on fewer days than that share over the last 2 weeks (a skipped day counts as a day below). */
+  const coreAbove = (m: Mission) => {
+    const c = m.coreFade; if (!c?.length) return true;
+    let days = c[c.length - 1][1];
+    if (severity <= c[0][0]) days = c[0][1];
+    else for (let i = 1; i < c.length; i++) if (severity <= c[i][0]) { const [x0, y0] = c[i - 1], [x1, y1] = c[i]; days = y0 + (y1 - y0) * (severity - x0) / (x1 - x0); break; }
+    const done = new Set(s.logs.filter((l) => l.missionId === m.id && l.done && l.date < date && l.date >= addDays(date, -13)).map((l) => l.date)).size;
+    return done < (days / 7) * 14 - 0.5;
+  };
   const add = (m: Mission, row: number, units: number, min: number) => { if (min >= 5 && units > 0 && !(m.skipOn || []).includes(date)) needs.push({ missionId: m.id, units, min: Math.round(min), baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, row }); };
   const last = new Map<string, string | null>();
   if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
@@ -559,7 +573,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
     else if (m.leisure) { if (!sab) add(m, R.leisure, 1, unit(m)); }
-    else if (isFloor(m)) { if (m.core) add(m, R.core, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
+    else if (isFloor(m)) { if (m.core) add(m, coreAbove(m) ? R.core : R.coreLow, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }
   for (const m of s.missions) if (m.errand && !m.archived && unitsLeftNow(m) > 0 && (!m.onDate || m.onDate === date) && (!m.notBefore || date >= m.notBefore)) add(m, m.onDate ? R.due : R.minor, unitsLeftNow(m), unitsLeftNow(m) * unit(m) + 2 * (m.travel || 0));
@@ -714,7 +728,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   };
   // regret: how much a task loses if it can't have its best time of day
   const regret = (n: Need) => { const m = byId.get(n.missionId)!; const r = openBuckets.map((b) => odds.rate(typeOf(m), b)).sort((a, b) => b - a); return (r[0] || 0) - (r[1] ?? 0); };
-  const queue = [...needs].sort((a, b) => WEIGHT[b.row] + (byId.get(b.missionId)?.priority || 0) - WEIGHT[a.row] - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
+  const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
   let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
   while (queue.length) {
     const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : [])].every((d) => !queue.some((q) => q.missionId === d))));

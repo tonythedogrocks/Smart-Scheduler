@@ -196,7 +196,7 @@ export function forecast(s: State, now: number): Forecast {
       if (t === 0 && s.logs.some((l) => l.missionId === m.id && l.date === date && l.done)) continue;
       // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not leisure,
       // not the rest of the floor, and not anything skipped that day)
-      if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date)) floor += unit(m);
+      if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) floor += unit(m);
       if (t > 0 && m.everyDays) last.set(m.id, date);
     }
     // the big goals' share of a day (their weekly targets spread over the week)
@@ -566,7 +566,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     const done = new Set(s.logs.filter((l) => l.missionId === m.id && l.done && l.date < date && l.date >= addDays(date, -13)).map((l) => l.date)).size;
     return done < (days / 7) * 14 - 0.5;
   };
-  const add = (m: Mission, row: number, units: number, min: number) => { if (min >= 5 && units > 0 && !(m.skipOn || []).includes(date)) needs.push({ missionId: m.id, units, min: Math.round(min), baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, row }); };
+  const add = (m: Mission, row: number, units: number, min: number) => { if (min >= 5 && units > 0 && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) needs.push({ missionId: m.id, units, min: Math.round(min), baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, row }); };
   const last = new Map<string, string | null>();
   if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
@@ -810,7 +810,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     for (let guard = 0; guard < 40; guard++) {
       let placed = false;
       for (const m of order) {
-        if (unplaced.has(m.id) || (m.skipOn || []).includes(date)) continue;
+        if (unplaced.has(m.id) || (m.skipOn || []).includes(date) || s.days[date]?.skipped?.includes(m.id)) continue;
         // getting further ahead on a deadline only happens on the day itself (later days would repeat it)
         if (!isToday && m.kind === 'work' && !isBig(m)) continue;
         const have = items.filter((i) => i.missionId === m.id && !i.done).reduce((a, i) => a + (i.end - i.start), 0) + s.logs.filter((l) => l.missionId === m.id && l.date === date && l.end > 0).reduce((a, l) => a + logMin(l), 0);
@@ -858,7 +858,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   /** Chores with steps: each step needs him home; the time between steps is free. */
   function placeChores() {
     for (const m of s.missions) {
-      if (m.kind !== 'chore' || m.archived) continue;
+      if (m.kind !== 'chore' || m.archived || s.days[date]?.skipped?.includes(m.id)) continue;
       const steps = m.steps?.length ? [...m.steps] : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
       let ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
       // a load started on an earlier day and not finished carries over: its remaining steps come first, from the start of today

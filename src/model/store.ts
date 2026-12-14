@@ -208,6 +208,15 @@ export const actions = {
       if (kept) d.plan!.sig = planSig(s, date);
     });
   },
+  /** Skip a task for the rest of today: it leaves the plan, counts as a skip, and the rest of the day re-plans. */
+  skip(missionId: string, at: number) {
+    mutate((s) => {
+      const d = (s.days[today()] ||= {});
+      d.skipped = [...new Set([...(d.skipped || []), missionId])];
+      d.misses = [...(d.misses || []), { m: missionId, at, skip: true }].slice(-40);
+      if (d.plan) d.plan = { ...d.plan, sig: '', items: d.plan.items.filter((x) => x.missionId !== missionId) };
+    });
+  },
   recordMiss(missionId: string, at: number) {
     const d0 = S().days[today()];
     if ((d0?.misses || []).some((x) => x.m === missionId && x.at === at)) return; // each planned time counts once

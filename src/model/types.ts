@@ -123,6 +123,7 @@ export interface DayRec {
   feel?: 'much' | 'right' | 'more'; // his end-of-day answer: too much / about right / room for more
   dishes?: Partial<Record<'lunch' | 'dinner', { start: number; end?: number }>>; // dishes he timed (timestamps)
   ate?: Partial<Record<'lunch' | 'dinner', { at: number; big?: boolean; end?: number }>>; // end: when he tapped done eating
+  skipped?: string[];      // tasks he skipped for the day: off the plan until tomorrow
   misses?: { m: string; at: number; skip?: boolean }[]; // planned blocks that passed unstarted, or that he skipped
   plan?: { sig: string; items: PlanSnap[]; know?: number }; // today's plan once the day has started: kept until something real changes or a block is missed // planned blocks that passed without being started (start time, minutes) // confirmed meals: start (minutes from midnight), and whether it was a large one
 }

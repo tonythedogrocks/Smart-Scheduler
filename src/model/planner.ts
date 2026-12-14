@@ -844,7 +844,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   // pieces of the same task that ended up back to back are one block
   for (const a of [...items].sort((x, y) => x.start - y.start)) {
     if (!items.includes(a) || a.done || a.running || !a.missionId || a.step !== undefined || a.kind !== 'mission') continue;
-    for (let b = items.find((y) => y !== a && y.missionId === a.missionId && y.start === a.end && !y.done && !y.running && y.step === undefined && y.kind === 'mission'); b; b = items.find((y) => y !== a && y.missionId === a.missionId && y.start === a.end && !y.done && !y.running && y.step === undefined && y.kind === 'mission')) {
+    for (let b = items.find((y) => y !== a && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end) && !y.done && !y.running && y.step === undefined && y.kind === 'mission'); b; b = items.find((y) => y !== a && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end) && !y.done && !y.running && y.step === undefined && y.kind === 'mission')) {
       a.end = b.end; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
       if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
       items.splice(items.indexOf(b), 1);

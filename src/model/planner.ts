@@ -716,7 +716,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const queue = [...needs].sort((a, b) => WEIGHT[b.row] + (byId.get(b.missionId)?.priority || 0) - WEIGHT[a.row] - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
   let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
   while (queue.length) {
-    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId)].every((d) => !queue.some((q) => q.missionId === d))));
+    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
     const n = queue.splice(i, 1)[0];
     if (!chores && n.row > R.final) { placeChores(); chores = true; }
     const m = byId.get(n.missionId)!;
@@ -733,6 +733,19 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
         placeAt(m, pick.a, Math.round(pick.u * per), pick.u, n.row); left -= pick.u;
       }
       if (left < n.units) { if (left > 0) unplaced.add(m.id); continue; }
+    }
+    // same trip as another task on today's plan (intervals after strength at the gym): straight after it, no ride of its own;
+    // the ride home moves to after this one
+    const mate = m.withTrip ? items.find((i) => i.missionId === m.withTrip && !i.done && !i.running) : undefined;
+    if (mate) {
+      const tr = byId.get(m.withTrip!)?.travel || 0, own = Math.max(5, n.min - 2 * (m.travel || 0)), a = mate.end;
+      const L = limits(m);
+      if (slots.some(([x, y]) => x <= a + (s.settings.breakMin ?? 10) && a + own <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + own) && a + own <= L.hi) {
+        mate.end -= tr; mate.min = Math.round(mate.end - mate.start); if (mate.sub) mate.sub = mate.sub.replace(/about \d+ min/, `about ${mate.min} min`);
+        placeAt(m, mate.end, own + tr, n.units, n.row);
+        const it = items[items.length - 1]; it.sub = `${Math.round(own)} min, right after ${mate.title} · ride home after`;
+        continue;
+      }
     }
     let got = best(m, n.min, n.row);
     // FINAL SHOT work that doesn't fit anywhere else may take Off Duty time

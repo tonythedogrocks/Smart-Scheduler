@@ -46,6 +46,7 @@ export interface Mission {
   errand?: boolean;        // one-off errand: planned on good days, then gone
   days?: number[];         // habit: only on these weekdays
   withTrip?: string;       // same trip as this task when both are on the day (done straight after it, no ride of its own)
+  showerMin?: number;      // time at home after it (a shower) before anything else
   restBetween?: boolean;   // session goal: never on two days in a row
   rotation?: { title: string; detail: string }[]; // practice: sessions done in turn (A, B, C...)
   notFloor?: boolean;      // habit that isn't part of the day's floor

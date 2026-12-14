@@ -484,6 +484,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       bits.push(units > 1 ? `${m.unitName}s ${at} to ${Math.min(m.unitsTotal, at + units - 1)} of ${m.unitsTotal}` : `${m.unitName} ${Math.min(at, m.unitsTotal)} of ${m.unitsTotal}`);
     }
     bits.push(m.kind === 'habit' ? `${min} min` : `about ${min} min`);
+    if (m.showerMin) bits.push(m.travel ? 'ride home and shower included' : 'shower included');
     if (m.energy !== 'none' && m.kind === 'habit') bits.push(m.energy[0].toUpperCase() + m.energy.slice(1));
     return bits.join(' · ');
   };
@@ -517,6 +518,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre0.get(id) || 0);
       for (const it of items.filter((x) => x.missionId === id && !x.done && !x.running && x.units && x.step === undefined).sort((x, y) => x.start - y.start)) {
         it.sub = label(m, it.min || 0, it.units!, skip);
+        if ((it as { tripShared?: boolean }).tripShared) it.sub = it.sub.replace(' · ride home and shower included', '');
         if (m.rotation?.length) it.detail = detailOf(s, m, skip);
         skip += m.rotation?.length ? 1 : it.units!;
       }
@@ -621,7 +623,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
       const len = m.kind === 'work' ? units * u1 : Math.max(Math.min(u1, capOf(m)), Math.round(min / 5) * 5);
       if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, 1, len / n); }
-      else add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0));
+      else add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0) + (m.showerMin || 0));
     }
     if (!isExercise(m)) extra.push(m);
   }
@@ -738,12 +740,12 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     // the ride home moves to after this one
     const mate = m.withTrip ? items.find((i) => i.missionId === m.withTrip && !i.done && !i.running) : undefined;
     if (mate) {
-      const tr = byId.get(m.withTrip!)?.travel || 0, own = Math.max(5, n.min - 2 * (m.travel || 0)), a = mate.end;
+      const mm = byId.get(m.withTrip!), tr = (mm?.travel || 0) + (mm?.showerMin || 0), own = Math.max(5, n.min - 2 * (m.travel || 0) - (m.showerMin || 0)), a = mate.end;
       const L = limits(m);
       if (slots.some(([x, y]) => x <= a + (s.settings.breakMin ?? 10) && a + own <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + own) && a + own <= L.hi) {
-        mate.end -= tr; mate.min = Math.round(mate.end - mate.start); if (mate.sub) mate.sub = mate.sub.replace(/about \d+ min/, `about ${mate.min} min`);
-        placeAt(m, mate.end, own + tr, n.units, n.row);
-        const it = items[items.length - 1]; it.sub = `${Math.round(own)} min, right after ${mate.title} · ride home after`;
+        mate.end -= tr; (mate as { tripShared?: boolean }).tripShared = true; mate.min = Math.round(mate.end - mate.start); if (mate.sub) mate.sub = mate.sub.replace(/about \d+ min/, `about ${mate.min} min`).replace(' · ride home and shower included', '');
+        placeAt(m, mate.end, own + tr - (mm?.showerMin || 0) + Math.max(mm?.showerMin || 0, m.showerMin || 0), n.units, n.row);
+        const it = items[items.length - 1]; it.sub = `${Math.round(own)} min, right after ${mate.title} · ride home${m.showerMin || mm?.showerMin ? ' and shower' : ''} after`;
         continue;
       }
     }
@@ -810,7 +812,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
           if (units < 1 || units * u1 > room + 1) continue;
           len = units * u1;
         }
-        len += 2 * (m.travel || 0);
+        len += 2 * (m.travel || 0) + (m.showerMin || 0);
         const g = best(m, Math.round(len), R.extra);
         if (g) { placeAt(m, g.a, Math.round(len), units, R.extra); placed = true; }
       }

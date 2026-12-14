@@ -687,7 +687,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     const L0 = limits(m), L = { ...L0, forbid: [...L0.forbid, ...extraForbid] };
     // right after the one it follows, or not at all
     const prev = m.rightAfter ? items.filter((i) => i.missionId === m.rightAfter).sort((x, y) => y.end - x.end)[0] : undefined;
-    if (m.rightAfter && !prev) return null;
+    // (only on days it's on the plan: otherwise this one is placed on its own)
+    if (m.rightAfter && !prev && needs.some((n) => n.missionId === m.rightAfter) && !unplaced.has(m.rightAfter)) return null;
     if (prev && !prev.done) {
       const a = prev.end;
       const ok = slots.some(([x, y]) => x <= a && a + len <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len) && a >= L.lo && a + len <= L.hi;
@@ -716,7 +717,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const queue = [...needs].sort((a, b) => WEIGHT[b.row] + (byId.get(b.missionId)?.priority || 0) - WEIGHT[a.row] - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
   let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
   while (queue.length) {
-    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
+    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
     const n = queue.splice(i, 1)[0];
     if (!chores && n.row > R.final) { placeChores(); chores = true; }
     const m = byId.get(n.missionId)!;

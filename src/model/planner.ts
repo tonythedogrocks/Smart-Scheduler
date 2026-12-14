@@ -827,6 +827,15 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     }
     pre.set(m.id, k);
   }
+  // pieces of the same task that ended up back to back are one block
+  for (const a of [...items].sort((x, y) => x.start - y.start)) {
+    if (!items.includes(a) || a.done || a.running || !a.missionId || a.step !== undefined || a.kind !== 'mission') continue;
+    for (let b = items.find((y) => y !== a && y.missionId === a.missionId && y.start === a.end && !y.done && !y.running && y.step === undefined && y.kind === 'mission'); b; b = items.find((y) => y !== a && y.missionId === a.missionId && y.start === a.end && !y.done && !y.running && y.step === undefined && y.kind === 'mission')) {
+      a.end = b.end; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
+      if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
+      items.splice(items.indexOf(b), 1);
+    }
+  }
   rename(pre);
   const out = finish(items, isToday, nowMin);
   (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];

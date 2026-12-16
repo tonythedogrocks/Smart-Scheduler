@@ -732,7 +732,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
   while (queue.length) {
     const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
-    const n = queue.splice(i, 1)[0];
+    let n = queue.splice(i, 1)[0];
     if (!chores && n.row > R.final) { placeChores(); chores = true; }
     const m = byId.get(n.missionId)!;
     if ([...allDeps(m.id)].some((d) => unplaced.has(d))) { unplaced.add(m.id); continue; }
@@ -747,7 +747,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
         if (!pick) break;
         placeAt(m, pick.a, Math.round(pick.u * per), pick.u, n.row); left -= pick.u;
       }
-      if (left < n.units) { if (left > 0) unplaced.add(m.id); continue; }
+      if (left === 0) continue;
+      // what's left doesn't fit in a gap: it goes through the steps below (moving a task already on the clock included)
+      if (left < n.units) n = { ...n, units: left, min: Math.round(left * per) };
     }
     // same trip as another task on today's plan (intervals after strength at the gym): straight after it, no ride of its own;
     // the ride home moves to after this one

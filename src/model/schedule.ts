@@ -196,7 +196,9 @@ export function fixedBlocks(s: State, date: string): Block[] {
   }
   const shift = s.days[date]?.sleepShift;
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
-  const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50), sleepLen = st.sleepMin ?? 480;
+  const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50);
+  // home late before an early start: the night is shorter, getting up stays when tomorrow needs it
+  const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1), false) - inBed));
   const extras = bedAddOns(s, date);
   out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });

@@ -65,10 +65,15 @@ export function wakeFor(s: State, date: string, withLate = true): number {
 export function bedPrepFor(s: State, date: string): number {
   // bedtime follows when he's meant to get up, not a what-if late start
   const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false)) - bedtimeExtras(s, date);
-  // out late: Off Duty starts once he's home (bedtime moves later, the night is shorter)
-  const home = Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
-  return Math.max(prep, home + (s.days[date]?.offDutyMin ?? s.settings.offDutyMin));
+  // out late: Off Duty starts once he's home and bedtime moves later, but never so late that a full night no longer fits
+  // before tomorrow's start: then Off Duty is shorter instead
+  const st = s.settings, home = homeAt(s, date);
+  const latest = 1440 + wakeFor(s, addDays(date, 1), false) - (st.sleepMin ?? 480) - bedtimeExtras(s, date) - (st.bedPrepMin ?? 50);
+  return Math.max(prep, Math.min(home + (s.days[date]?.offDutyMin ?? st.offDutyMin), Math.max(home, latest)));
 }
+
+/** When he's back home from the day's last outing (0 if he isn't out). */
+const homeAt = (s: State, date: string) => Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
 
 const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;
 
@@ -78,7 +83,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   // Planning assumes he starts on time.
   const wake = wakeFor(s, date);
   const prep = bedPrepFor(s, date);
-  const off = prep - (s.days[date]?.offDutyMin ?? st.offDutyMin);
+  const off = Math.max(Math.min(prep, homeAt(s, date)), prep - (s.days[date]?.offDutyMin ?? st.offDutyMin));
   // Planned length; on the day it lasts until he taps Done (see layoutDay).
   const mEnd = s.days[date]?.morningEnd;
   // things done as part of the morning routine on their days (e.g. measuring before breakfast) make it longer

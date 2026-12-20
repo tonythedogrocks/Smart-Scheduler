@@ -576,7 +576,13 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     else if (isFloor(m)) { if (m.core) add(m, coreAbove(m) ? R.core : R.coreLow, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }
-  for (const m of s.missions) if (m.errand && !m.archived && unitsLeftNow(m) > 0 && (!m.onDate || m.onDate === date) && (!m.notBefore || date >= m.notBefore)) add(m, m.onDate ? R.due : R.minor, unitsLeftNow(m), unitsLeftNow(m) * unit(m) + 2 * (m.travel || 0));
+  // waits on a task that isn't finished, or whose waiting period (e.g. grading) hasn't run out by this date
+  const waitsOnOpen = (m: Mission) => [...(m.after || []).map((a) => [a, 1] as const), ...(m.afterNoWait || []).map((a) => [a, 0] as const)].some(([a, w]) => {
+    const p = byId.get(a); if (!p || p.archived || p.kind !== 'work') return false;
+    if ((p.unitsLeft ?? 0) > 0) return true;
+    return !!w && !!p.clock && !!p.doneAt && diffDays(p.doneAt, date) < (p.waitDays || 0);
+  });
+  for (const m of s.missions) if (m.errand && !m.archived && unitsLeftNow(m) > 0 && !waitsOnOpen(m) && (!m.onDate || m.onDate === date) && (!m.notBefore || date >= m.notBefore)) add(m, m.onDate ? R.due : R.minor, unitsLeftNow(m), unitsLeftNow(m) * unit(m) + 2 * (m.travel || 0));
   // deadline work, in blocks no longer than each task allows
   for (const n of fc.days.find((d) => d.date === date)?.needs || []) {
     const m = byId.get(n.missionId); if (!m) continue;
@@ -591,12 +597,6 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   // the big goals, up to their weekly targets; others up to theirs
   // deadline work has no daily ceiling (the ranking decides); practice keeps its own (e.g. drawing's)
   const capOf = (m: Mission) => m.kind === 'work' && !isBig(m) ? (m.dailyCapMin || 1e9) : Math.max(m.dailyCapMin || 0, ...Object.values(m.capByLevel || {})) || 120;
-  // waits on a task that isn't finished, or whose waiting period (e.g. grading) hasn't run out by this date
-  const waitsOnOpen = (m: Mission) => [...(m.after || []).map((a) => [a, 1] as const), ...(m.afterNoWait || []).map((a) => [a, 0] as const)].some(([a, w]) => {
-    const p = byId.get(a); if (!p || p.kind !== 'work') return false;
-    if ((p.unitsLeft ?? 0) > 0) return true;
-    return !!w && !!p.clock && !!p.doneAt && diffDays(p.doneAt, date) < (p.waitDays || 0);
-  });
   const extra: Mission[] = [];
   if (!sab) for (const m of s.missions) {
     if (m.archived || m.kind === 'habit' || m.kind === 'chore' || m.errand || (m.notBefore && date < m.notBefore) || waitsOnOpen(m)) continue;

@@ -76,6 +76,7 @@ export interface Mission {
   note?: string;
   doneAt?: string;
   archived?: boolean;
+  archivedAt?: string;     // date it was dropped (days before it still count it, e.g. for his usual pace)
 }
 
 export interface Evt {

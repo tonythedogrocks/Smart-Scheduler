@@ -92,9 +92,11 @@ export function lastDone(s: State, id: string, before?: string): string | null {
 /** The floor: daily routines (not the longer forms), every day. */
 const isFloor = (m: Mission) => m.kind === 'habit' && !m.notFloor && m.minLevel <= 4;
 /** Habits due on a date (cadence and weekdays), floor or not. */
-export function habitsDue(s: State, date: string, last?: Map<string, string | null>): Mission[] {
+export function habitsDue(s: State, date: string, last?: Map<string, string | null>, past = false): Mission[] {
   return s.missions.filter((m) => {
-    if (m.kind !== 'habit' || m.archived || m.inMorning || m.atBedtime) return false;
+    // looking back: something dropped since then still took its time on that day
+    if (m.archived && !(past && m.archivedAt && date < m.archivedAt)) return false;
+    if (m.kind !== 'habit' || m.inMorning || m.atBedtime) return false;
     if (m.notBefore && date < m.notBefore) return false;
     if (m.untilDone && s.missions.some((x) => x.id === m.untilDone && x.kind === 'work' && (x.unitsLeft ?? 0) <= 0)) return false; // stops once that's done
     if (m.days && !m.days.includes(weekday(date))) return false;
@@ -122,7 +124,7 @@ const workIds = (s: State) => new Set(s.missions.filter((m) => m.kind !== 'habit
 /** Usable free minutes in a day (gaps of 15 min or more, with breaks between blocks). */
 const freeMinOn = (s: State, date: string, from = 0) => freeSlots(fixedBlocks(s, date), from).reduce((a, [x, y]) => a + (y - x >= 15 ? (y - x) * 60 / (60 + (s.settings.breakMin ?? 10)) : 0), 0);
 /** Share of a day's free time used for routines (the floor and what's due). */
-const floorMinOn = (s: State, date: string) => habitsDue(s, date).filter((m) => isFloor(m) || m.notFloor).reduce((a, m) => a + m.minutes * factor(s, m.id), 0);
+const floorMinOn = (s: State, date: string) => habitsDue(s, date, undefined, true).filter((m) => isFloor(m) || m.notFloor).reduce((a, m) => a + m.minutes * factor(s, m.id), 0);
 const PRIOR_SHARE = 0.5;
 
 /**

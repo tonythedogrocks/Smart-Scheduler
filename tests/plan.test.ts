@@ -200,3 +200,13 @@ describe('session goals that start midweek', () => {
     expect(on).toEqual(['2026-11-14']);
   });
 });
+
+describe('what tapping a block can do', () => {
+  it("trips and the time out before an event can't remove the event; the event itself can", async () => {
+    const { dayView } = await import('../src/model/vm');
+    const s = fresh();
+    s.events.push({ id: 'one', title: 'First', kind: 'event', date: MON, start: 600, end: 660, travel: 20, travelBack: 0 }, { id: 'two', title: 'Second', kind: 'event', date: MON, start: 780, end: 840, travel: 30 });
+    const ps = dayView(s, NOW).panels, act = (k: string) => ps.find((p) => p.key === k)?.act;
+    expect([act('f:out:one'), act('f:to:two'), act('f:from:two'), act('f:ev:two')]).toEqual(['info', 'info', 'info', 'event']);
+  });
+});

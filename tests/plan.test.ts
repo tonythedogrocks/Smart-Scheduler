@@ -1,0 +1,202 @@
+import { describe, it, expect } from 'vitest';
+import { sample } from './fixture';
+import { forecast, layoutDay, planSig, type PlanItem } from '../src/model/planner';
+import { fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
+import { addDays, fmtT } from '../src/model/time';
+import type { State } from '../src/model/types';
+
+const at = (iso: string) => new Date(iso).getTime();
+const MON = '2026-11-09', NOW = at('2026-11-09T07:00:00');
+let n = 0;
+const fresh = (): State => { const s = sample(); s.updatedAt = ++n; return s; };
+const plan = (s: State, date = MON, now = NOW) => layoutDay(s, forecast(s, now), date, now);
+const tasks = (xs: PlanItem[]) => xs.filter((i) => i.kind === 'mission' && !i.done);
+const overlaps = (xs: PlanItem[]) => {
+  const busy = xs.filter((i) => i.end > i.start && (i.kind === 'mission' || i.block?.blocking) && i.block?.kind !== 'sleep').sort((a, b) => a.start - b.start);
+  return busy.some((a, i) => busy.slice(i + 1).some((b) => b.start < a.end && !(a.block?.evtId && a.block.evtId === b.block?.evtId)));
+};
+
+describe('schedule', () => {
+  it('default day: wake 8:00, Off Duty before bed, asleep after', () => {
+    const b = fixedBlocks(fresh(), MON);
+    expect(fmtT(b.find((x) => x.key === 'f:morning')!.start)).toBe('8:00');
+    expect(b.find((x) => x.kind === 'offduty')!.end).toBeLessThan(b.find((x) => x.kind === 'sleep')!.start);
+  });
+  it('an early commitment moves the wake-up and the night before', () => {
+    const s = fresh();
+    s.events.push({ id: 'x', title: 'Shift', kind: 'shift', date: '2026-11-13', start: 420, end: 780, travel: 20 });
+    expect(wakeFor(s, '2026-11-13')).toBe(340);
+    expect(bedPrepFor(s, '2026-11-12')).toBe(1390 - 140);
+  });
+});
+
+describe('a day', () => {
+  it('has the floor, deadline work and goals, with nothing overlapping and Off Duty left alone', () => {
+    const xs = plan(fresh());
+    const ids = new Set(tasks(xs).map((i) => i.missionId));
+    for (const id of ['cards', 'stretch', 'strength', 'breathe']) expect(ids.has(id)).toBe(true);
+    expect(ids.has('exam-steps')).toBe(true);
+    expect(overlaps(xs)).toBe(false);
+    const off = xs.find((i) => i.block?.kind === 'offduty')!;
+    expect(tasks(xs).some((i) => i.start < off.end && off.start < i.end)).toBe(false);
+  });
+  it('fills the day: little free time is left', () => {
+    const xs = plan(fresh());
+    const fixedMin = xs.filter((i) => i.kind === 'fixed' && i.block?.blocking && i.block.kind !== 'sleep').reduce((a, i) => a + i.end - i.start, 0);
+    const taskMin = tasks(xs).reduce((a, i) => a + i.end - i.start, 0);
+    expect(taskMin).toBeGreaterThan(0.6 * (21 * 60 - 8 * 60 - fixedMin));
+  });
+  it('workouts wait after a meal', () => {
+    const xs = plan(fresh());
+    const lunch = xs.find((i) => i.block?.meal === 'lunch' && i.block.kind === 'meal')!;
+    for (const w of tasks(xs).filter((i) => i.missionId === 'court')) expect(w.start >= lunch.end + 90 || w.end <= lunch.start).toBe(true);
+  });
+  it('a skipped task leaves today; a date it can\'t happen on leaves that day', () => {
+    const s = fresh();
+    s.days[MON] = { misses: [{ m: 'sketch', at: 600, skip: true }] };
+    expect(tasks(plan(s)).some((i) => i.missionId === 'sketch')).toBe(false);
+    const s2 = fresh();
+    s2.missions.find((m) => m.id === 'court')!.skipOn = [MON];
+    expect(tasks(plan(s2)).some((i) => i.missionId === 'court')).toBe(false);
+  });
+  it('the weekly rest day has the core floor and nothing more', () => {
+    const s = fresh(); for (const o of s.objectives) if (o.due) o.due = '2027-06-01';
+    const sun = '2026-11-15', xs = tasks(plan(s, sun));
+    expect(xs.length).toBeGreaterThan(0);
+    expect(xs.every((i) => ['cards', 'stretch', 'strength', 'breathe'].includes(i.missionId!))).toBe(true);
+  });
+  it('steps of a chain stay in order', () => {
+    const s = fresh();
+    s.missions.find((m) => m.id === 'exam-steps')!.unitsLeft = 1;
+    const xs = tasks(plan(s, MON, at('2026-11-09T07:00:00')));
+    const a = xs.find((i) => i.missionId === 'exam-steps'), b = xs.find((i) => i.missionId === 'exam-tests');
+    if (a && b) expect(b.start).toBeGreaterThanOrEqual(a.end);
+  });
+  it('the same data always gives the same day', () => {
+    const s = fresh();
+    expect(JSON.stringify(plan(s))).toBe(JSON.stringify(plan(s)));
+  });
+  it('a saved plan stands until something it depends on changes', () => {
+    const s = fresh(), now = at('2026-11-09T10:00:00');
+    s.days[MON] = { morningEnd: at('2026-11-09T08:50:00') };
+    const sig = planSig(s, MON);
+    s.days[MON].plan = { sig, items: [{ key: 'm:sketch:0', missionId: 'sketch', start: 700, end: 730, title: 'sketch' }] };
+    s.updatedAt = ++n;
+    expect(tasks(plan(s, MON, now)).map((i) => i.key)).toEqual(['m:sketch:0']);
+    s.events.push({ id: 'y', title: 'Thing', kind: 'event', date: MON, start: 900, end: 960, travel: 0 });
+    s.updatedAt = ++n;
+    expect(tasks(plan(s, MON, now)).length).toBeGreaterThan(1);
+  });
+  it('tomorrow and later days are planned too', () => {
+    const s = fresh();
+    expect(tasks(plan(s, addDays(MON, 1))).length).toBeGreaterThan(3);
+    expect(tasks(plan(s, addDays(MON, 10))).length).toBeGreaterThan(3);
+  });
+});
+
+describe('deadlines', () => {
+  it('lands on time with room to spare: no warning', () => {
+    const fc = forecast(fresh(), NOW);
+    expect(fc.warns.filter((w) => w.objectiveId === 'course')).toEqual([]);
+    expect(fc.landing.course! <= '2026-12-05').toBe(true);
+  });
+  it('MISSION FAILURE when even every free hour is not enough', () => {
+    const s = fresh();
+    s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = 2000;
+    expect(forecast(s, NOW).warns.some((w) => w.objectiveId === 'course' && w.kind === 'failure')).toBe(true);
+  });
+  it('DANGER ZONE when his usual pace is not enough, and its tasks today are marked', () => {
+    const s = fresh();
+    s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = 150;
+    const fc = forecast(s, NOW);
+    expect(fc.warns.some((w) => w.kind === 'caution' || w.kind === 'danger')).toBe(true);
+    expect(tasks(layoutDay(s, fc, MON, NOW)).some((i) => i.missionId === 'course-lessons' && i.must === 'danger')).toBe(true);
+  });
+  it('waits for a grading period before the next step', () => {
+    const s = fresh();
+    Object.assign(s.missions.find((m) => m.id === 'cert-course')!, { unitsLeft: 0, doneAt: MON });
+    const fc = forecast(s, NOW);
+    for (let t = 0; t < 14; t++) expect(fc.days[t].needs.some((x) => x.missionId === 'cert-exam')).toBe(false);
+  });
+});
+
+describe('a missed task', () => {
+  it('stays in today\'s plan later on; something less important gives way', () => {
+    const s = fresh(), now = at('2026-11-09T13:00:00');
+    s.days[MON] = { morningEnd: at('2026-11-09T08:50:00'), misses: [{ m: 'exam-steps', at: 600 }] };
+    expect(tasks(plan(s, MON, now)).some((i) => i.missionId === 'exam-steps' && i.start >= 780)).toBe(true);
+  });
+});
+
+describe('FINAL SHOT', () => {
+  it('marks work that, skipped today, loses a deadline even giving everything, and lets it use Off Duty', () => {
+    const s = fresh();
+    s.objectives.find((o) => o.id === 'exam')!.due = '2026-11-11';
+    s.missions.find((m) => m.id === 'exam-steps')!.unitsLeft = 14;
+    const fc = forecast(s, NOW);
+    expect(fc.must['exam-steps']?.kind).toBe('final');
+    expect(tasks(layoutDay(s, fc, MON, NOW)).some((i) => i.missionId === 'exam-steps' && i.must === 'final')).toBe(true);
+  });
+});
+
+
+describe('rest day', () => {
+  const SUN = '2026-11-15';
+  it('stays free of deadline work when the deadlines are on time anyway', () => {
+    const s = fresh(); for (const o of s.objectives) if (o.due) o.due = '2027-06-01';
+    expect(tasks(plan(s, SUN)).some((i) => s.missions.find((m) => m.id === i.missionId)?.kind === 'work')).toBe(false);
+  });
+  it('takes the least deadline work that saves a deadline, marked DANGER ZONE', () => {
+    let used = false;
+    for (const u of [60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300]) {
+      const s = fresh();
+      s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = u;
+      const xs = tasks(plan(s, SUN)).filter((i) => s.missions.find((m) => m.id === i.missionId)?.kind === 'work');
+      if (xs.length) { used = true; expect(xs.every((i) => i.must)).toBe(true); }
+    }
+    expect(used).toBe(true);
+  });
+});
+
+describe('later days', () => {
+  it('show CAUTION or DANGER ZONE on work for a deadline that misses at the usual pace', () => {
+    const s = fresh();
+    s.missions.find((m) => m.id === 'course-lessons')!.unitsLeft = 200;
+    const fc = forecast(s, NOW);
+    expect(fc.lateIds.length).toBeGreaterThan(0);
+    expect(tasks(layoutDay(s, fc, addDays(MON, 1), NOW)).some((i) => i.must === 'danger' || i.must === 'caution')).toBe(true);
+  });
+});
+
+describe('labels', () => {
+  it('a saved plan\'s blocks are named from where the task stands now', () => {
+    const s = fresh(), now = at('2026-11-09T10:00:00');
+    s.missions.find((m) => m.id === 'exam-steps')!.labels = Array.from({ length: 23 }, (_, i) => `Part ${Math.floor(i / 2) + 1}|half ${(i % 2) + 1}`);
+    s.days[MON] = { morningEnd: at('2026-11-09T08:50:00') };
+    s.days[MON].plan = { sig: planSig(s, MON), items: [{ key: 'm:exam-steps:1', missionId: 'exam-steps', start: 900, end: 930, title: 'exam-steps', sub: 'stale', units: 1 }] };
+    s.updatedAt = ++n;
+    const it = tasks(plan(s, MON, now)).find((i) => i.missionId === 'exam-steps')!;
+    expect(it.sub).toContain('Part 6');
+  });
+});
+
+describe('learning how long things take', () => {
+  it('counts runs stopped partway by what got done, and newer runs count more', async () => {
+    const { factor } = await import('../src/model/learn');
+    const s = fresh(), log = (i: number, min: number, units: number, done: boolean) => ({ id: 'l' + i, missionId: 'course-lessons', date: MON, start: i * 1e7, end: i * 1e7 + min * 60000, plannedMin: 60, units, done });
+    s.logs = [log(1, 30, 1, true), log(2, 30, 1, true), log(3, 60, 1, false)];
+    expect(factor(s, 'course-lessons')).toBeGreaterThan(1.3);
+    s.logs.push(log(4, 30, 1, true), log(5, 30, 1, true), log(6, 30, 1, true));
+    expect(factor(s, 'course-lessons')).toBeLessThan(1.2);
+  });
+});
+
+describe('session goals that start midweek', () => {
+  it('get a first session that same week, on or after the start', () => {
+    const s = fresh(), m = s.missions.find((x) => x.id === 'court')!;
+    m.guarantee = [{ from: '2026-11-14', min: 135 }]; m.notBefore = '2026-11-14'; delete m.weeklyMin; m.restBetween = true;
+    s.objectives = s.objectives.filter((o) => !o.due); s.missions = s.missions.filter((x) => s.objectives.some((o) => o.id === x.objectiveId));
+    const fc = forecast(s, NOW), on = [0, 1, 2, 3, 4, 5].map((i) => addDays(MON, i)).filter((d) => tasks(layoutDay(s, fc, d, NOW)).some((i) => i.missionId === 'court'));
+    expect(on).toEqual(['2026-11-14']);
+  });
+});

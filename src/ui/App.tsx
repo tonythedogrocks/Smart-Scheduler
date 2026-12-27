@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { S, L, actions, go, setLocal } from '../model/store';
 import { AHEAD, dayView } from '../model/vm';
 import { GRACE, planSig } from '../model/planner';
+import { liveRun } from '../model/learn';
 import { eatingNow } from '../model/schedule';
 import { isFresh, onSyncStatus, syncStatus } from '../model/sync';
 import type { PlanSnap } from '../model/types';
@@ -27,7 +28,7 @@ export function App() {
   const todayView = day.isToday ? day : dayView(s, now, today);
   const open = nav.open ? day.panels.find((p) => p.key === nav.open)
     // a block can get a new key as plans shift: follow it by its mission
-    || day.panels.find((p) => p.missionId && p.missionId === /^m:(.+):\d+$/.exec(nav.open)?.[1] && !p.done) : undefined;
+    || day.panels.find((p) => p.missionId && p.missionId === /^(?:m:(.+):p?\d+|r:(.+))$/.exec(nav.open)?.slice(1).find(Boolean) && !p.done) : undefined;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') go(L().nav.open ? { open: '' } : { settings: false }); };
@@ -63,7 +64,7 @@ export function App() {
     }
   });
   // a timer still running from an earlier day was forgotten: stop it without logging (the real time isn't known)
-  useEffect(() => { const r = S().running; if (r && dateOf(r.startedAt) !== today && isFresh()) actions.cancelRun(); });
+  useEffect(() => { if (S().running && !liveRun(S(), nowTs()) && isFresh()) actions.cancelRun(); });
   useEffect(() => { if (l.toast) { const t = setTimeout(() => setLocal({ toast: undefined }), 2600); return () => clearTimeout(t); } }, [l.toast?.id]);
 
   const dates = Array.from({ length: AHEAD + 1 }, (_, i) => addDays(today, i));
@@ -77,7 +78,7 @@ export function App() {
           <div class="days" role="tablist" aria-label="Day">
             {dates.map((d, i) => (
               <button type="button" role="tab" aria-selected={d === day.date} class={`daychip ${d === day.date ? 'on' : ''} ${i === 0 ? 'today' : ''}`} onClick={() => go({ date: i === 0 ? '' : d, open: '' })}>
-                {i === 0 ? 'TODAY' : i === 1 ? 'TOMORROW' : fmtDay(d)}
+                {i === 0 ? 'TODAY' : i === 1 ? 'TOMORROW' : <><span>{fmtDay(d).slice(0, 3)}</span> <span>{fmtDay(d).slice(4)}</span></>}
               </button>
             ))}
           </div>

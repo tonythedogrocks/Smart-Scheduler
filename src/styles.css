@@ -55,8 +55,8 @@ padding:max(14px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 
 .field input[type=time]::-webkit-date-and-time-value,.field input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 /* day timeline */
 .tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.tl li{display:grid;grid-template-columns:4.4rem 1fr;gap:10px;align-items:start}
-.tl-time{font-family:var(--display);font-size:16px;letter-spacing:.03em;padding-top:8px;line-height:1.1}
+.tl li{display:grid;grid-template-columns:4.9rem 1fr;gap:10px;align-items:start}
+.tl-time{white-space:nowrap;font-family:var(--display);font-size:16px;letter-spacing:.03em;padding-top:8px;line-height:1.1}
 .tl-card{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;min-height:52px;padding:8px 12px;border:3px solid var(--ink);border-radius:2px;background:#fff;text-align:left;box-shadow:3px 3px 0 var(--ink)}
 .tl-card.fixed{background:var(--paper);box-shadow:none;border-style:dashed;min-height:44px}
 .tl-kick .must{display:inline-block;margin-right:6px;padding:1px 6px;background:var(--red,#D92B21);color:#fff;border:2px solid var(--ink);border-radius:4px;letter-spacing:.08em}
@@ -72,7 +72,8 @@ padding:max(14px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 
 .tl-card.is-must.caution{box-shadow:4px 4px 0 var(--yellow)}
 .tl-card.is-must.final{border-width:4px}
 .tl-kick{font-family:var(--display);font-size:13px;letter-spacing:.06em;color:var(--soft)}
-.tl-t{font-size:16px;line-height:1.2;overflow-wrap:anywhere;padding-right:56px}
+.tl-t{font-size:16px;line-height:1.2;overflow-wrap:anywhere}
+.tl-card:has(.tag) .tl-t,.tl-card:has(.tag) .tl-m{padding-right:60px}
 .tl-m{font-size:13px;line-height:1.25;color:var(--soft);overflow-wrap:anywhere}
 .tl .is-now .tl-card{background:var(--yellow);box-shadow:5px 5px 0 var(--ink);border-style:solid}
 .tl .is-now .tl-time{color:var(--red)}
@@ -96,10 +97,27 @@ padding:max(14px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 
 @media (min-width:820px){
 .app{max-width:1040px;padding-top:28px;padding-bottom:24px}
 .scroll{margin:0 -20px}
-.book,.full,.narrow{width:100%;max-width:640px;align-self:center}
+.book,.full,.narrow{width:100%;max-width:640px;margin-left:auto;margin-right:auto}
 }
 
 /* just opened: locked for a moment until the latest data is in, so nothing is tapped on an old view */
 body.wait #app{pointer-events:none;opacity:.55}
 body.wait::after{content:'Syncing…';position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:99;padding:6px 14px;background:var(--yellow);border:3px solid var(--ink);border-radius:6px;box-shadow:3px 3px 0 var(--ink);font-family:var(--display);font-size:18px;letter-spacing:.06em}
+.row.span{flex-wrap:nowrap}.row.span .timebox{min-width:0;flex:0 1 auto;padding:0 6px}
+.check{display:flex;align-items:flex-start;gap:10px;padding:8px 0;font-size:16px;line-height:1.25;cursor:pointer}
+.check input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--blue)}
 .timebox{height:44px;padding:0 8px;border:3px solid var(--ink);border-radius:6px;font-weight:700}
+/* iPhone Duo closed (its outer screen is wider for its height than other iPhones): the buttons go down the right side,
+   under the camera and clock when the app has the whole screen, set low where the thumb is */
+@media (max-width:480px) and (min-aspect-ratio:5/8){
+.app{--side:max(72px,env(safe-area-inset-right));position:relative;padding-right:calc(var(--side) + 6px);padding-left:max(12px,env(safe-area-inset-left))}
+.topbar{position:absolute;right:0;bottom:max(14px,env(safe-area-inset-bottom));width:var(--side);max-height:62%;min-height:0;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px}
+.days{flex:0 1 auto;min-height:0;width:100%;flex-direction:column;align-items:center;overflow:hidden auto;padding:2px 0 4px}
+.daychip{width:64px;height:44px;padding:0 1px;font-size:14px;line-height:1.05;letter-spacing:.02em}
+.daychip:nth-child(2){font-size:12px;letter-spacing:0}
+.daychip span{display:block}
+.field input{padding:0 6px}
+.gear{width:64px}
+.back{width:64px;height:52px;padding:0;flex-direction:column;justify-content:center;gap:0;font-size:16px;line-height:1}
+.scroll{margin:0 0 0 -12px;padding-left:12px;padding-right:8px}
+}

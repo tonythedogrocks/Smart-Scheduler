@@ -1,5 +1,5 @@
 import type { State, Evt } from './types';
-import { addDays, dateOf, fmtT, minsOf, parseD, weekday } from './time';
+import { addDays, dateOf, fmtDur, fmtT, minsOf, parseD, weekday } from './time';
 import { cookMinutes } from './learn';
 
 export interface Block {
@@ -53,12 +53,12 @@ export function eventsOn(s: State, date: string): Evt[] {
 
 /** Wake time: 8:00, or earlier when the first commitment needs it. */
 export function wakeFor(s: State, date: string, withLate = true): number {
-  // the first thing that starts after 4 AM (an overnight event carried over from yesterday isn't an early start)
-  const ev = eventsOn(s, date).find((e) => e.start - e.travel >= 240);
+  // the first time he has to leave after 4 AM (an overnight event carried over from yesterday isn't an early start)
+  const leave = Math.min(...eventsOn(s, date).map((e) => e.start - e.travel).filter((x) => x >= 240));
   const late = withLate ? s.days[date]?.lateBy || 0 : 0; // what-if only: getting up this many minutes late
   const wake = s.settings.wake + (s.days[addDays(date, -1)]?.sleepShift || 0); // last night's bedtime moved later: so does getting up
-  if (!ev) return wake + late;
-  return Math.min(wake, ev.start - ev.travel - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
+  if (!Number.isFinite(leave)) return wake + late;
+  return Math.min(wake, leave - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
 }
 
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
@@ -169,9 +169,10 @@ export function fixedBlocks(s: State, date: string): Block[] {
     busy.push([at, at + len + (tailOk ? tail : 0)]);
     return at + len;
   };
-  // lunch at least 3 hours after breakfast: a late morning pushes it later (and stretches its window)
-  const lunchWant = Math.max(day.lunchAt ?? st.lunchAt, morningEnd + 180);
-  const lunchEnd = place('lunch', lunchWant, day.lunchMin ?? st.lunchMin, Math.max(660, morningEnd + 180 > (day.lunchAt ?? st.lunchAt) ? lunchWant : 660), 870 - (day.lunchMin ?? st.lunchMin) + 30, dish, Math.round(morningEnd / 5) * 5); // lunch is over by 3 PM: that wins over the gap after breakfast
+  // lunch at least 3 hours after breakfast: a late morning pushes it later (and stretches its window), unless it was set for this day
+  const lunchPushed = day.lunchAt === undefined && morningEnd + 180 > st.lunchAt;
+  const lunchWant = day.lunchAt ?? Math.max(st.lunchAt, morningEnd + 180);
+  const lunchEnd = place('lunch', lunchWant, day.lunchMin ?? st.lunchMin, lunchPushed ? Math.max(660, lunchWant) : Math.min(660, lunchWant), 870 - (day.lunchMin ?? st.lunchMin) + 30, dish, Math.round(morningEnd / 5) * 5); // lunch is over by 3 PM: that wins over the gap after breakfast
   // Cooking: a block right before dinner that turns into dinner when it's done.
   let dinnerWant = day.dinnerAt ?? learnedDinner(s, date) ?? st.dinnerAt;
   const fam = day.cook === 'family';
@@ -180,7 +181,9 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const own = day.cook && !fam;
   if (own && lunchEnd > 0) dinnerWant = Math.max(dinnerWant, lunchEnd + (st.bigMealGap ?? 180));
   if (day.cook) {
-    const cs = day.cookStart !== undefined ? minsOf(day.cookStart) : day.cookAt ?? dinnerWant - cookLen;
+    let cs = day.cookStart !== undefined ? minsOf(day.cookStart) : day.cookAt ?? dinnerWant - cookLen;
+    // not while he's out: as soon as there's room after
+    if (day.cookStart === undefined && day.cookAt === undefined && !free(cs, cookLen)) { let t = cs; while (t <= 1230 && !free(t, cookLen)) t += 5; if (t <= 1230) cs = t; }
     const ce = day.cookEnd !== undefined ? minsOf(day.cookEnd) : cs + cookLen;
     dinnerWant = ce;
     out.push({ key: 'f:cook', start: cs, end: ce, title: fam ? 'Cooking for the family' : 'Cooking dinner', sub: day.cookEnd ? `${Math.round(ce - cs)} min` : `about ${cookLen} min · dinner right after`, kind: 'routine', blocking: true });
@@ -199,7 +202,14 @@ export function fixedBlocks(s: State, date: string): Block[] {
     if (dinnerEnd > 0 && (tailFits.has('dinner') || day.ate?.dinner)) out.push(dishBlock('f:dishes2', 'dinner', dinnerEnd, 'After dinner'));
   }
   const shift = s.days[date]?.sleepShift;
-  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : 'Protected · 2 h before bed', kind: 'offduty', blocking: true });
+  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : `Protected · ${fmtDur(prep - off)} before bed`, kind: 'offduty', blocking: true });
+  // a late dinner (or its dishes) inside Off Duty: Off Duty goes around it
+  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2').sort((x, y) => x.start - y.start)) {
+    const o = out.find((x) => x.kind === 'offduty' && x.start < b.end && b.start < x.end); if (!o) continue;
+    if (b.start - o.start < 5) { o.start = Math.min(o.end, b.end); continue; }
+    if (o.end - b.end >= 5) out.push({ ...o, key: `${o.key}2`, start: b.end });
+    o.end = b.start;
+  }
   const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50);
   // home late before an early start: the night is shorter, getting up stays when tomorrow needs it
   const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1), false) - inBed));
@@ -249,7 +259,7 @@ export function eatingNow(s: State, date: string, nowMin: number): 'lunch' | 'di
 /** How long dishes really take: the median of the last ones he timed (3 or more), else the setting. */
 export function learnedDishes(s: State): number {
   const xs: number[] = [];
-  for (const d of Object.values(s.days || {})) for (const r of Object.values(d.dishes || {})) if (r && r.end !== undefined && r.end - r.start >= 60000) xs.push((r.end - r.start) / 60000);
+  for (const [, d] of Object.entries(s.days || {}).sort(([a], [b]) => a.localeCompare(b))) for (const r of Object.values(d.dishes || {})) if (r && r.end !== undefined && r.end - r.start >= 60000) xs.push((r.end - r.start) / 60000);
   const last = xs.slice(-10).sort((a, b) => a - b);
   return last.length >= 3 ? Math.max(5, Math.round(last[Math.floor(last.length / 2)] / 5) * 5) : s.settings.dishesMin;
 }

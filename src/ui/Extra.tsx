@@ -16,7 +16,7 @@ async function refreshAll() {
 export function Settings() {
   const st = S().settings;
   const T = ({ label, k }: { label: string; k: 'wake' | 'lunchAt' | 'dinnerAt' | 'bedPrep' }) => (
-    <label class="field">{label}<input type="time" value={toHM(st[k])} onChange={(e) => actions.setSettings({ [k]: fromHM((e.target as HTMLInputElement).value) })} /></label>
+    <label class="field">{label}<input type="time" value={toHM(st[k])} onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) actions.setSettings({ [k]: fromHM(v) }); }} /></label>
   );
   const N = ({ label, k }: { label: string; k: 'offDutyMin' | 'mealGap' | 'lunchMin' | 'dinnerMin' | 'dishesMin' | 'breakMin' }) => (
     <label class="field">{label}<input inputMode="numeric" value={String(st[k])} onChange={(e) => actions.setSettings({ [k]: Math.max(0, +(e.target as HTMLInputElement).value || 0) })} /></label>
@@ -33,7 +33,7 @@ export function Settings() {
   };
   return (
     <>
-      <div class="colhead" style="background:#fff"><h1>SETTINGS</h1><span style="font-size:14px">Fixed schedule and rules</span></div>
+      <div class="colhead narrow" style="background:#fff"><h1>SETTINGS</h1><span style="font-size:14px">Fixed schedule and rules</span></div>
       <div class="card narrow">
         <button type="button" class="small on" style="align-self:flex-start" onClick={refreshAll}>Sync, re-plan and reload</button>
         <p class="soft" style="font-size:14px">Pulls the latest data, rebuilds today's plan from it, and reloads the app.</p>

@@ -8,6 +8,8 @@ export const dateOf = (ts: number) => dstr(new Date(ts));
 export const addDays = (s: string, n: number) => { const d = parseD(s); d.setDate(d.getDate() + n); return dstr(d); };
 export const diffDays = (a: string, b: string) => Math.round((parseD(b).getTime() - parseD(a).getTime()) / 86400000);
 export const weekday = (s: string) => parseD(s).getDay();
+/** The moment `min` minutes into the day of `ts`, by the clock (right on daylight-saving days too). */
+export const atMin = (ts: number, min: number) => { const d = new Date(ts); d.setHours(0, min, 0, 0); return d.getTime(); };
 export const minsOf = (ts: number) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
 export const weekStart = (s: string) => addDays(s, -weekday(s)); // weeks start on Sunday
 export const fmtT = (min: number) => { const m = ((Math.round(min) % 1440) + 1440) % 1440; const h = Math.floor(m / 60); return `${((h + 11) % 12) + 1}:${p2(m % 60)}`; };

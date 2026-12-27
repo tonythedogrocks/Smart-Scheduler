@@ -1,9 +1,12 @@
 import type { State, Mission } from './types';
-import { addDays, diffDays, minsOf, parseD, weekStart, weekday } from './time';
+import { addDays, dateOf, diffDays, minsOf, parseD, weekStart, weekday } from './time';
 import { eventsOn, holidayName } from './schedule';
 
 const mins = (l: { start: number; end: number }) => (l.end > 0 ? Math.max(1, (l.end - l.start) / 60000) : 0);
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+/** The timer that's going: started today, or before midnight and still going (after 4 hours: forgotten). */
+export const liveRun = (s: State, now: number) => (s.running && (dateOf(s.running.startedAt) === dateOf(now) || now - s.running.startedAt < 4 * 3600000) ? s.running : undefined);
 
 /** A record long enough to learn from (Start and Done tapped back to back teaches nothing). */
 export const real = (l: { start: number; end: number }) => l.end > 0 && l.end - l.start >= 60000;

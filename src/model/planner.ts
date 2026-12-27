@@ -1,7 +1,7 @@
 import type { State, Mission, Objective, Evt } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekStart, weekday } from './time';
 import { eatingNow, eventsOn, fixedBlocks, freeSlots, holidayName, isRestDay, sunTimes, wakeFor, type Block } from './schedule';
-import { choreDue, exerciseCeiling, exerciseMinWeek, expectedBusy, factor, isExercise, realMisses } from './learn';
+import { choreDue, exerciseCeiling, exerciseMinWeek, expectedBusy, factor, isExercise, liveRun, realMisses, choreInterval } from './learn';
 
 /**
  * How a day gets planned. No levels: the whole free day is filled, most important work first.
@@ -164,7 +164,7 @@ export function forecast(s: State, now: number): Forecast {
   const dues = deadlineObjs.map((o) => diffDays(today, o.due!));
   const H = clamp(Math.max(14, ...dues.map((d) => d + 30)), 14, 150);
   const units0 = new Map(live.filter((m) => m.kind === 'work').map((m) => [m.id, m.unitsLeft ?? 0]));
-  const run = s.running && dateOf(s.running.startedAt) === today ? s.running : undefined;
+  const run = liveRun(s, now);
   if (run && units0.has(run.missionId)) units0.set(run.missionId, Math.max(0, units0.get(run.missionId)! - run.units));
   const done0 = new Map<string, number>();
   for (const m of live) if (m.kind === 'work' && (units0.get(m.id) ?? 0) <= 0) done0.set(m.id, m.doneAt ? diffDays(today, m.doneAt) : -999);
@@ -198,7 +198,7 @@ export function forecast(s: State, now: number): Forecast {
       // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not leisure,
       // not the rest of the floor, and not anything skipped that day)
       if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) floor += unit(m);
-      if (t > 0 && m.everyDays) last.set(m.id, date);
+      if (m.everyDays && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) last.set(m.id, date);
     }
     // the big goals' share of a day (their weekly targets spread over the week)
     let big = 0;
@@ -433,7 +433,7 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Da
   const base = layoutCore(s, fc, date, now) as DayPlan;
   const missing = (base as any).missing as string[] | undefined;
   if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today) return base;
-  if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return base;
+  if (date === fc.today && (s.running || s.days[date]?.plan?.sig === planSig(s, date))) return base;
   const ws = weekStart(date);
   let used = 0; for (let d = ws; weekStart(d) === ws; d = addDays(d, 1)) if (d !== date && s.days[d]?.sleepShift) used++;
   if (used >= 2) return base;
@@ -456,7 +456,11 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   const nowMin = isToday ? minsOf(now) : date < today ? 1e9 : -1;
   const mb0 = fixed.find((b) => b.key === 'f:morning');
   const leftHome = !!mb0 && fixed.some((b) => b.key !== 'f:morning' && b.blocking && (b.kind === 'travel' || b.kind === 'event') && b.start >= mb0.end && b.start <= nowMin);
-  const morningOpen = isToday && !s.days[date]?.morningEnd && !leftHome;
+  const run = isToday ? liveRun(s, now) : undefined;
+  // no Done tapped, but he's clearly past it: he left, started or logged something (chore steps don't count), ate, or it's lunchtime
+  const movedOn = leftHome || (!!run && run.step === undefined) || !!s.days[date]?.ate || fixed.some((b) => b.kind === 'meal' && b.start <= nowMin)
+    || s.logs.some((l) => l.date === date && l.step === undefined && l.end > 0 && minsOf(l.start) >= (mb0?.start ?? 0));
+  const morningOpen = isToday && !s.days[date]?.morningEnd && !movedOn;
   if (morningOpen && mb0 && mb0.end < round5(nowMin)) mb0.end = round5(nowMin);
   if (isToday) for (const meal of ['lunch', 'dinner'] as const) {
     const r = s.days[date]?.dishes?.[meal]; if (!r || r.end !== undefined) continue;
@@ -464,9 +468,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     if (b && b.end < round5(nowMin) && nowMin < b.start + 60) b.end = round5(nowMin);
   }
   const eating = isToday ? eatingNow(s, date, nowMin) : null;
-  if (eating) { const mb = fixed.find((b) => b.kind === 'meal' && b.meal === eating); if (mb && mb.end < round5(nowMin)) mb.end = round5(nowMin); }
+  if (eating) { const mb = fixed.find((b) => b.kind === 'meal' && b.meal === eating); if (mb && mb.end < round5(nowMin)) { mb.end = round5(nowMin); for (const o of fixed) if (o.kind === 'offduty' && o.start >= mb.start && o.start < mb.end) o.start = Math.min(o.end, mb.end); } }
   const byId = new Map(s.missions.map((m) => [m.id, m]));
-  const items: PlanItem[] = fixed.map((b) => ({ key: b.key, start: b.start, end: b.end, title: b.title, sub: b.sub, kind: 'fixed' as const, block: b, past: b.end <= nowMin && b.kind !== 'note' && !(morningOpen && b.key === 'f:morning') }));
+  const items: PlanItem[] = fixed.map((b) => ({ key: b.key, start: b.start, end: b.end, title: b.title, sub: b.sub, kind: 'fixed' as const, block: b, past: (b.kind === 'note' ? b.start + 60 : b.end) <= nowMin && !(morningOpen && b.key === 'f:morning') }));
   /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
   const lateTag = (id: string): PlanItem['must'] => {
     const m = byId.get(id); if (!m || m.kind !== 'work' || m.errand) return undefined;
@@ -498,15 +502,13 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
 
   let slots = freeSlots(fixed, round5(nowMin));
   const carve = (a: number, len: number) => { slots = slots.flatMap(([x, y]) => (y <= a || x >= a + len ? [[x, y]] : [[x, a], [a + len, y]].filter(([p, q]) => q - p >= 5)) as [number, number][]); };
-  // a timer left running from an earlier day says nothing about today
-  const run = isToday && s.running && dateOf(s.running.startedAt) === date ? s.running : undefined;
   const used = new Map<string, number>(); // units/blocks already on the clock today, for naming the next ones
   if (run) {
     const m = byId.get(run.missionId);
     if (m) {
-      const st = minsOf(run.startedAt), min = Math.round(run.plannedMin * factor(s, m.id)), end = Math.max(round5(nowMin), st + min);
-      slots = slots.flatMap(([a, b]) => (b <= end ? [] : [[Math.max(a, end), b] as [number, number]]));
-      items.push({ key: run.step !== undefined ? `c:${m.id}:${run.step}` : keyFor(m.id), start: st, end, title: run.step !== undefined ? m.steps?.[run.step]?.title || m.title : m.title, sub: label(m, min, run.units), detail: detailOf(s, m), kind: 'mission', missionId: m.id, units: run.units, baseMin: run.plannedMin, min, step: run.step, running: true });
+      const st = minsOf(run.startedAt) - (dateOf(run.startedAt) < date ? 1440 : 0), min = Math.round(run.plannedMin * factor(s, m.id)), end = Math.max(round5(nowMin), st + min);
+      slots = slots.flatMap(([a, b]) => (b <= end ? [] : [[Math.max(a, round5(end)), b] as [number, number]]));
+      items.push({ key: run.step !== undefined ? `c:${m.id}:${run.step}` : `r:${m.id}`, start: Math.max(0, st), end, title: run.step !== undefined ? m.steps?.[run.step]?.title || m.title : m.title, sub: label(m, min, run.units), detail: detailOf(s, m), kind: 'mission', missionId: m.id, units: run.units, baseMin: run.plannedMin, min, step: run.step, running: true });
       used.set(m.id, m.rotation?.length ? 1 : run.units);
     }
   }
@@ -526,7 +528,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   };
   // the plan made earlier today stands until something it depends on changes
   const saved = isToday ? s.days[date]?.plan : undefined;
-  if (saved && saved.sig === planSig(s, date)) {
+  // (a timer running well past the start of what's next: the rest is shown after it, not at times already gone)
+  const overrun = !!run && !!saved?.items.some((p) => p.start + GRACE <= nowMin);
+  if (saved && !overrun && saved.sig === planSig(s, date)) {
     const gone = (id: string) => { const m = byId.get(id); return !m || m.archived || (m.kind === 'work' && (m.unitsLeft ?? 0) <= 0); };
     for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(tagOf(p.missionId) ? { must: tagOf(p.missionId) } : {}) });
     rename(new Map());
@@ -549,7 +553,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     return on.filter((_, q) => Math.ceil(((q + 1) * S) / n - 1e-9) - Math.ceil((q * S) / n - 1e-9) > 0); // first session at the start of the week
   };
   const sessionDue = (m: Mission, target: number, w: string, d: string) => sessionDays(m, target, w).includes(d);
-  const daysLeftInWeek = () => { let n = 0; for (let d = date; weekStart(d) === ws; d = addDays(d, 1)) if (!isRestDay(s, d)) n++; return Math.max(1, n); };
+  // (a later day's share is counted from today, or its week's start: the days before it take theirs)
+  const daysLeftInWeek = () => { let n = 0; for (let d = isToday || ws > today ? (isToday ? date : ws) : today; weekStart(d) === ws; d = addDays(d, 1)) if (!isRestDay(s, d)) n++; return Math.max(1, n); };
   // what earlier days of the plan already cover (for days after today)
   const pre = new Map<string, number>();
   for (const d of fc.days) { if (d.date >= date) break; for (const n of d.needs) pre.set(n.missionId, (pre.get(n.missionId) || 0) + n.units); }
@@ -572,7 +577,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
   };
   const add = (m: Mission, row: number, units: number, min: number) => { if (min >= 5 && units > 0 && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) needs.push({ missionId: m.id, units, min: Math.round(min), baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, row }); };
   const last = new Map<string, string | null>();
-  if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
+  if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (!(m.skipOn || []).includes(d) && !s.days[d]?.skipped?.includes(m.id) && habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
@@ -847,19 +852,27 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
     }
     pre.set(m.id, k);
   }
-  // pieces of the same task that ended up back to back are one block
-  for (const a of [...items].sort((x, y) => x.start - y.start)) {
-    if (!items.includes(a) || a.done || a.running || !a.missionId || a.step !== undefined || a.kind !== 'mission') continue;
-    for (let b = items.find((y) => y !== a && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end) && !y.done && !y.running && y.step === undefined && y.kind === 'mission'); b; b = items.find((y) => y !== a && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end) && !y.done && !y.running && y.step === undefined && y.kind === 'mission')) {
-      a.end = b.end; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
-      if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
-      items.splice(items.indexOf(b), 1);
-    }
-  }
+  joinTouching(items);
   rename(pre);
   const out = finish(items, isToday, nowMin);
   (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];
   return out;
+
+  /** Does this chore come up on this (later) day? `rest`: the steps left of a load already going. */
+  function comesUp(m: Mission, steps: { at: number; min: number }[], rest?: { at: number; min: number }[]): boolean {
+    const fits = (d: string, st: { at: number; min: number }[]) => {
+      if (s.days[d]?.skipped?.includes(m.id)) return false;
+      const fx = fixedBlocks(s, d), from = d === today ? round5(minsOf(now)) : 0;
+      const free = [...freeSlots(fx, from), ...fx.filter((b) => b.kind === 'offduty').map((b) => [Math.max(b.start, from), b.end] as [number, number])];
+      for (let t = Math.max(from, 0); t < 1440; t += 5) if (st.every((x) => free.some(([a, b]) => a <= t + x.at - st[0].at && t + x.at - st[0].at + x.min <= b))) return true;
+      return false;
+    };
+    const due = choreDue(s, m), gap = Math.max(1, choreInterval(s, m).days);
+    let d = rest ? today : due && due > today ? due : today;
+    if (!rest && !due) return false;
+    for (let st = rest || steps; d <= date; d = addDays(d, gap), st = steps) { while (d < date && !fits(d, st)) d = addDays(d, 1); if (d === date) return true; }
+    return false;
+  }
 
   /** Chores with steps: each step needs him home; the time between steps is free. */
   function placeChores() {
@@ -878,17 +891,20 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
       for (const l of ls) if (l.done) doneAt.set(l.step!, l.date === date ? Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)) : 0);
       if (doneAt.has(steps.length - 1)) continue;
       const first = ls.filter((l) => l.step === 0).sort((x, y) => x.start - y.start)[0];
+      // a later day: only the day it comes up (the first with room from when it's due, then its usual gap apart), not every day after
+      if (!isToday && !comesUp(m, steps, carried ? steps.filter((_, i) => !doneAt.has(i)) : undefined)) continue;
+      if (!isToday && carried && date > addDays(today, 3)) continue;
       let anchor = carried ? 0 : first ? minsOf(first.start) : run?.missionId === m.id && run.step === 0 ? minsOf(run.startedAt) : -1;
       if (anchor < 0) {
         const due = choreDue(s, m);
-        if (!due || due > date) continue;
+        if (isToday && (!due || due > date)) continue;
         const offB = fixed.find((x) => x.kind === 'offduty')!;
         const free = [...slots, [offB.start, offB.end] as [number, number]];
         const wake = mb0?.start ?? 0, span = steps[steps.length - 1].at + steps[steps.length - 1].min;
         for (let t = Math.max(round5(nowMin), wake, s.days[date]?.notBefore?.[m.id] ?? 0); t + span <= offB.end; t += 5) if (steps.every((st) => free.some(([x, y]) => x <= t + st.at && t + st.at + st.min <= y))) { anchor = t; break; }
         if (anchor < 0) continue;
       }
-      let prevEnd = anchor, prevAt = 0;
+      let prevEnd = anchor, prevAt = 0, full = false;
       // the last step is timed (folding and putting away varies): after 3 timed runs it takes their recent average
       if (m.steps?.length) {
         const li = steps.length - 1, runs = s.logs.filter((l) => l.missionId === m.id && l.done && l.step === li && l.end - l.start >= 60000).slice(-6).map((l) => (l.end - l.start) / 60000);
@@ -898,12 +914,28 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem
         if (doneAt.has(i)) { prevEnd = doneAt.get(i)!; prevAt = st.at + st.min; return; }
         if (run?.missionId === m.id && run.step === i) return;
         const want = i === 0 ? anchor : Math.max(prevEnd + (st.at - prevAt), round5(nowMin));
-        const slot = i === 0 ? null : slots.find(([x, y]) => y - Math.max(x, want) >= st.min);
-        const at = slot ? Math.max(slot[0], want) : want;
+        // free time first, then Off Duty; no room left today: it carries over to tomorrow
+        const slot = i === 0 ? [want] : [...slots, ...fixed.filter((x) => x.kind === 'offduty').map((x) => [x.start, x.end])].find(([x, y]) => y - Math.max(x, want) >= st.min);
+        if (!slot || full) { full = true; return; }
+        const at = Math.max(slot[0], want);
         prevEnd = at + st.min; prevAt = st.at + st.min;
         carve(at, st.min);
         items.push({ key: `c:${m.id}:${i}`, start: at, end: at + st.min, title: st.title, sub: `${st.min} min · step ${i + 1} of ${steps.length}`, detail: 'Be home for each step. The time between steps is free.', kind: 'mission', missionId: m.id, units: 1, baseMin: st.min, min: st.min, step: i });
       });
+    }
+  }
+}
+
+/** Pieces of the same task that ended up back to back are one block (nothing else in between). */
+export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[]) {
+  const open = (x: (typeof items)[number]) => !!x.missionId && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
+  for (const a of [...items].sort((x, y) => x.start - y.start)) {
+    if (!items.includes(a) || !open(a)) continue;
+    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end));
+    for (let b = next(); b; b = next()) {
+      a.end += b.end - b.start; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
+      if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
+      items.splice(items.indexOf(b), 1);
     }
   }
 }

@@ -60,7 +60,8 @@ export async function syncNow(): Promise<void> {
   busy = true;
   set({ ...status, state: 'syncing' });
   try {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    let sent = false;
+    for (let attempt = 0; attempt < 4 && !sent; attempt++) {
       const meta = await api(cfg, 'GET');
       let sha: string | undefined, remote: State | null = null;
       if (meta.ok) {
@@ -95,12 +96,13 @@ export async function syncNow(): Promise<void> {
       const merged = remote ? merge(local, remote) : local;
       merged.build = BUILD;
       if (!same(merged, local)) adopt(merged);
-      if (remote && meta.ok && same(merged, remote)) break;
+      if (remote && meta.ok && same(merged, remote)) { sent = true; break; }
       const put = await api(cfg, 'PUT', { message: 'Limit Break sync', content: enc(JSON.stringify(merged)), sha });
-      if (put.ok) break;
+      if (put.ok) { sent = true; break; }
       if (put.status !== 409 && put.status !== 422) throw new Error(explain(put.status));
       // someone else wrote in between: go round again
     }
+    if (!sent) throw new Error('Sync failed.'); // the next pass (within a minute) tries again
     set({ state: 'idle', at: Date.now() });
   } catch (e: any) {
     set({ state: 'error', at: status.at, error: e?.message === 'Failed to fetch' || e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'Offline. It will sync when you are back.' : e?.message || 'Sync failed.' });

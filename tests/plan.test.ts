@@ -210,3 +210,32 @@ describe('what tapping a block can do', () => {
     expect([act('f:out:one'), act('f:to:two'), act('f:from:two'), act('f:ev:two')]).toEqual(['info', 'info', 'info', 'event']);
   });
 });
+
+describe('living through a day', () => {
+  const on = (date: string, min: number) => new Date(`${date}T00:00:00`).getTime() + min * 60000;
+  const wash = { id: 'wash', objectiveId: '', title: 'Wash', kind: 'chore' as const, energy: 'none' as const, minutes: 5, minLevel: 1 as const, everyDays: 5, lastAt: addDays(MON, -5), steps: [{ at: 0, min: 5, title: 'one' }, { at: 60, min: 5, title: 'two' }] };
+  it('a chore that is due shows on the day it comes up, not on every day after', () => {
+    const s = fresh(); s.missions.push(wash);
+    const shown = Array.from({ length: 8 }, (_, i) => addDays(MON, i)).filter((d) => layoutDay(s, forecast(s, NOW), d, NOW).some((i) => i.key === 'c:wash:0'));
+    expect(shown).toEqual([MON, addDays(MON, 5)]);
+  });
+  it('a chore step with no room left today waits for tomorrow instead of landing on the bedtime routine', () => {
+    const s = fresh(), late = on(MON, 1420); s.missions.push(wash);
+    s.logs.push({ id: 'w', missionId: 'wash', date: MON, start: on(MON, 1200), end: on(MON, 1205), plannedMin: 5, units: 1, done: true, step: 0 });
+    expect(layoutDay(s, forecast(s, late), MON, late).some((i) => i.key === 'c:wash:1')).toBe(false);
+    expect(layoutDay(s, forecast(s, late), addDays(MON, 1), late).some((i) => i.key === 'c:wash:1')).toBe(true);
+  });
+  it('a meal past its window changes nothing (so the app never re-plans in circles)', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time');
+    setNowOverride(new Date(on(MON, 890)).toISOString()); adopt(fresh());
+    const before = S(); actions.mealLate('lunch'); expect(S()).toBe(before); setNowOverride(null);
+  });
+  it('starting one block of a task leaves its other blocks on the plan', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time'); const { planSig } = await import('../src/model/planner');
+    setNowOverride(new Date(on(MON, 600)).toISOString()); const s = fresh(); const b = (key: string, start: number) => ({ key, missionId: 'exam-steps', start, end: start + 30, title: 'x', units: 1, baseMin: 30, min: 30 });
+    s.days[MON] = { morningEnd: on(MON, 540) }; adopt(s); actions.savePlan(planSig(S(), MON), [b('m:exam-steps:1', 600), b('m:exam-steps:0', 900)]);
+    actions.start('exam-steps', 1, 30, undefined, 'm:exam-steps:1');
+    const got = layoutDay(S(), forecast(S(), on(MON, 600)), MON, on(MON, 600)).filter((i) => i.missionId === 'exam-steps');
+    expect(got.map((i) => [i.start, !!i.running])).toEqual([[600, true], [900, false]]); setNowOverride(null);
+  });
+});

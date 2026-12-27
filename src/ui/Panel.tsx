@@ -21,7 +21,7 @@ function Measure() {
         <label class="field">Navel (in)<input inputMode="decimal" value={v} onInput={(e) => setV((e.target as HTMLInputElement).value)} /></label>
       </div>
       {ok && <span class="soft" style="font-size:15px">About {bodyFat(+n, +v, S().settings.heightIn).toFixed(1)}% body fat (Navy tape)</span>}
-      <button type="button" class="big fin sm" disabled={!ok} onClick={() => actions.addMeasure(+w, +n, +v)}>SAVE</button>
+      <button type="button" class="big fin sm" disabled={!ok} onClick={() => go({ open: `l:${actions.addMeasure(+w, +n, +v)}` })}>SAVE</button>
     </>
   );
 }
@@ -37,7 +37,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
   const nextUp = day.isToday ? nextAfter(day.items, p.key) : null;
   const lib = { today: day.today };
   const dayRec = s.days[p.date] || {};
-  const mealAt = p.meal ? (p.meal === 'lunch' ? dayRec.lunchAt ?? s.settings.lunchAt : dayRec.dinnerAt ?? s.settings.dinnerAt) : 0;
+  const mealAt = p.start; // from where it is on the timeline
   const nudge = (d: number) => p.date && p.meal && actions.setDay(p.date, p.meal === 'lunch' ? { lunchAt: mealAt + d } : { dinnerAt: mealAt + d });
   return (
     <div class="full" style="animation:lbPop 420ms cubic-bezier(.2,.9,.25,1) both">
@@ -56,7 +56,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
                 <span>DONE!</span>
               </button>
             ) : (
-            <button type="button" class="big go" disabled={!!run} onClick={() => actions.start(p.missionId!, p.units || 1, p.baseMin || mission?.minutes || 10, p.step, p.key)}>
+            <button type="button" class="big go" disabled={!!run} onClick={() => { actions.start(p.missionId!, p.units || 1, p.baseMin || mission?.minutes || 10, p.step, p.key); if (p.step === undefined) go({ open: `r:${p.missionId}` }); }}>
               <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z" /></svg>
               <span>START!</span>
             </button>
@@ -70,7 +70,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
           <>
             <span class="caption" style="align-self:flex-start;font-size:17px;transform:rotate(-1.5deg)">MISSION IN PROGRESS... {fmtDur(Math.max(0, (nowTs() - run.startedAt) / 60000))}</span>
             {mission?.kind === 'work' && mission.labels?.length ? <Steps labels={nextLabels(mission, run.units)} ticked={run.ticked || 0} /> : null}
-            <button type="button" class="big fin" onClick={() => { actions.finish(true); setFlash(true); }}>
+            <button type="button" class="big fin" onClick={() => { const id = actions.finish(true); if (p.step === undefined) go({ open: `l:${id}` }); else setFlash(true); }}>
               <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <span>DONE!</span>
             </button>
@@ -86,7 +86,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
               if (!l || l.end <= 0) return null;
               const hm = (ts: number) => { const d0 = new Date(ts); return d0.getHours() * 60 + d0.getMinutes(); };
               return (
-                <div class="row">
+                <div class="row span">
                   <span style="font-size:15px">From</span>
                   <input type="time" aria-label="Started at" value={toHM(hm(l.start))} class="timebox" onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) actions.editLog(l.id, fromHM(v), hm(l.end)); }} />
                   <span style="font-size:15px">to</span>
@@ -107,7 +107,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
             <>
               <div class="row">
                 <span style="font-size:15px">Ate at</span>
-                <input type="time" aria-label="Time you ate" value={toHM(got.at)} class="timebox" onChange={(e) => actions.ate(p.meal!, fromHM((e.target as HTMLInputElement).value))} />
+                <input type="time" aria-label="Time you ate" value={toHM(got.at)} class="timebox" onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) actions.ate(p.meal!, fromHM(v)); }} />
                 <button type="button" class={`small ${got.big ? 'on' : ''}`} onClick={() => actions.ate(p.meal!, got.at, !got.big)}>Large meal</button>
               </div>
               {got.end === undefined ? (
@@ -131,7 +131,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
             </>
           );
         })()}
-        {p.act === 'meal' && p.meal === 'dinner' && p.date && p.date >= lib.today && !dayRec.cook && (
+        {p.act === 'meal' && p.meal === 'dinner' && p.date && p.date >= lib.today && p.movable && !dayRec.cook && (
           <div class="row">
             <button type="button" class="small on" onClick={() => actions.setDay(p.date!, { cook: true })}>I'm cooking for myself</button>
             <button type="button" class="small on" onClick={() => actions.setDay(p.date!, { cook: 'family' })}>I'm cooking for the family</button>
@@ -178,7 +178,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
             </>
           )
         )}
-        {p.act === 'meal' && p.date && p.date >= lib.today && !(p.meal && dayRec.ate?.[p.meal]) && (
+        {p.act === 'meal' && p.date && p.date >= lib.today && p.movable && (
           <div class="row">
             <span style="font-size:15px">Move it:</span>
             {[-30, -15, 15, 30].map((d) => <button type="button" class="small" onClick={() => nudge(d)}>{d > 0 ? '+' : '−'}{Math.abs(d)} min</button>)}
@@ -215,7 +215,7 @@ function Steps({ labels, ticked }: { labels: string[]; ticked: number }) {
         const can = on ? ticked === it.upTo : ticked === before;
         return (
           <li><label class="check" style={on ? 'text-decoration:line-through;color:var(--soft)' : ''}>
-            <input type="checkbox" checked={on} disabled={!can} onChange={() => actions.tick(on ? before : it.upTo)} />{it.t}
+            <input type="checkbox" checked={on} disabled={!can} onChange={() => actions.tick(on ? before : it.upTo)} /><span>{it.t}</span>
           </label></li>
         );
       })}
@@ -232,13 +232,13 @@ function Earlier({ p }: { p: PanelVM }) {
   if (!open) return <button type="button" class="plain" onClick={() => setOpen(true)}>I did this earlier</button>;
   return (
     <>
-      <div class="row">
+      <div class="row span">
         <span style="font-size:15px">From</span>
         <input type="time" aria-label="Started at" value={toHM(from)} class="timebox" onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) setFrom(fromHM(v)); }} />
         <span style="font-size:15px">to</span>
         <input type="time" aria-label="Finished at" value={toHM(to)} class="timebox" onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) setTo(fromHM(v)); }} />
       </div>
-      <button type="button" class="big fin sm" disabled={to <= from} onClick={() => actions.doneEarlier(p.missionId!, p.units || 1, p.baseMin || len, from, to, p.step, p.key)}>SAVE</button>
+      <button type="button" class="big fin sm" disabled={to <= from} onClick={() => { const id = actions.doneEarlier(p.missionId!, p.units || 1, p.baseMin || len, from, to, p.step, p.key); if (p.step === undefined) go({ open: `l:${id}` }); }}>SAVE</button>
     </>
   );
 }

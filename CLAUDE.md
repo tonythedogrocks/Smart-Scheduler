@@ -14,7 +14,10 @@ Read `CONTEXT.md` in the private data repo (the one the app syncs to) at the sta
 - Before every commit, read the diff for personal details, and open any binary file: a diff doesn't show what's in a picture.
 - Never save screenshots inside this repo. Put them in a scratch folder, and stage files by name (no `git add -A`).
 - `scripts/privacy-check.mjs` runs before every push (the hook is set by `npm install`). Never bypass it (`--no-verify`); if it stops a harmless word, add that word to `allow` in the private repo's `privacy.json`.
-- Commits carry a noreply address only.
+- In a fresh clone, run `git config core.hooksPath .githooks` before anything else, and check it's set before every push.
+- Commits carry a noreply address only. Push finished work straight to `main`; don't open pull requests or merge on github.com (that stamps the owner's account email on the commit, and old PR versions can't be deleted).
+- The check can't see branch names, issues, PR text or comments. They are public too: keep them free of anything personal.
+- Before making anything new public (a repo, page, gist or link), ask the owner and list what's in it.
 
 ## Working on the code
 

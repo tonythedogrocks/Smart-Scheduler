@@ -1,3 +1,5 @@
+@font-face{font-family:Bangers;font-weight:400;font-display:swap;src:url('@fontsource/bangers/files/bangers-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Comic Neue';font-weight:700;font-display:swap;src:url('@fontsource/comic-neue/files/comic-neue-latin-700-normal.woff2') format('woff2')}
 :root{--ink:#14110F;--paper:#FDF6E3;--soft:#4A433C;--red:#D92B21;--blue:#1E5BD8;--yellow:#FFD426;--green:#2DBE6C;--done:#EFE7D2;
 --display:Bangers,Impact,sans-serif;--text:'Comic Neue','Comic Sans MS',system-ui,sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}

@@ -24,7 +24,7 @@ export function sunTimes(date: string, lat: number, lon: number): [number, numbe
 }
 
 /** Usual dinner time, learned from "Dinner now" taps: same weekday first, then any recent day. */
-export function learnedDinner(s: State, date: string): number | null {
+function learnedDinner(s: State, date: string): number | null {
   const taps = Object.entries(s.days).filter(([d, r]) => r.dinnerTap !== undefined && d < date).sort(([a], [b]) => b.localeCompare(a));
   const med = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
   const same = taps.filter(([d]) => weekday(d) === weekday(date)).slice(0, 8).map(([, r]) => r.dinnerTap!);
@@ -34,7 +34,7 @@ export function learnedDinner(s: State, date: string): number | null {
 }
 
 /** Which week of the month a date falls in (1-4), and whether it is the last one. */
-export function inWeeks(date: string, nth: number[]): boolean {
+function inWeeks(date: string, nth: number[]): boolean {
   const d = parseD(date), n = Math.ceil(d.getDate() / 7);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate() < 7;
   return nth.includes(n) || (last && nth.includes(5));
@@ -52,23 +52,21 @@ export function eventsOn(s: State, date: string): Evt[] {
 }
 
 /** Wake time: 8:00, or earlier when the first commitment needs it. */
-export function wakeFor(s: State, date: string, withLate = true): number {
+export function wakeFor(s: State, date: string): number {
   // the first time he has to leave after 4 AM (an overnight event carried over from yesterday isn't an early start)
   const leave = Math.min(...eventsOn(s, date).map((e) => e.start - e.travel).filter((x) => x >= 240));
-  const late = withLate ? s.days[date]?.lateBy || 0 : 0; // what-if only: getting up this many minutes late
   const wake = s.settings.wake + (s.days[addDays(date, -1)]?.sleepShift || 0); // last night's bedtime moved later: so does getting up
-  if (!Number.isFinite(leave)) return wake + late;
-  return Math.min(wake, leave - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0)) + late;
+  if (!Number.isFinite(leave)) return wake;
+  return Math.min(wake, leave - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0));
 }
 
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
 export function bedPrepFor(s: State, date: string): number {
-  // bedtime follows when he's meant to get up, not a what-if late start
-  const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1), false)) - bedtimeExtras(s, date);
+  const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1))) - bedtimeExtras(s, date);
   // out late: Off Duty starts once he's home and bedtime moves later, but never so late that a full night no longer fits
   // before tomorrow's start: then Off Duty is shorter instead
   const st = s.settings, home = homeAt(s, date);
-  const latest = 1440 + wakeFor(s, addDays(date, 1), false) - (st.sleepMin ?? 480) - bedtimeExtras(s, date) - (st.bedPrepMin ?? 50);
+  const latest = 1440 + wakeFor(s, addDays(date, 1)) - (st.sleepMin ?? 480) - bedtimeExtras(s, date) - (st.bedPrepMin ?? 50);
   return Math.max(prep, Math.min(home + (s.days[date]?.offDutyMin ?? st.offDutyMin), Math.max(home, latest)));
 }
 
@@ -212,7 +210,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   }
   const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50);
   // home late before an early start: the night is shorter, getting up stays when tomorrow needs it
-  const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1), false) - inBed));
+  const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1)) - inBed));
   const extras = bedAddOns(s, date);
   out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
   out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
@@ -220,11 +218,11 @@ export function fixedBlocks(s: State, date: string): Block[] {
 }
 
 /** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */
-export function morningAddOns(s: State, date: string) { return addOns(s, date, 'morning'); }
+function morningAddOns(s: State, date: string) { return addOns(s, date, 'morning'); }
 /** The same for the bedtime routine. */
-export function bedAddOns(s: State, date: string) { return addOns(s, date, 'bed'); }
+function bedAddOns(s: State, date: string) { return addOns(s, date, 'bed'); }
 /** Extras folded into the bedtime routine on their days: it starts that much earlier, bedtime itself stays put. */
-export const bedtimeExtras = (s: State, date: string) => bedAddOns(s, date).reduce((x, m) => x + m.minutes, 0);
+const bedtimeExtras = (s: State, date: string) => bedAddOns(s, date).reduce((x, m) => x + m.minutes, 0);
 function addOns(s: State, date: string, where: 'morning' | 'bed') {
   return s.missions.filter((m) => (where === 'morning' ? m.inMorning : m.atBedtime) && !m.archived && !(m.skipOn || []).includes(date) && (!m.notBefore || date >= m.notBefore)
     && (!m.days || m.days.includes(weekday(date))) && (!m.nth || inWeeks(date, m.nth))
@@ -257,7 +255,7 @@ export function eatingNow(s: State, date: string, nowMin: number): 'lunch' | 'di
 }
 
 /** How long dishes really take: the median of the last ones he timed (3 or more), else the setting. */
-export function learnedDishes(s: State): number {
+function learnedDishes(s: State): number {
   const xs: number[] = [];
   for (const [, d] of Object.entries(s.days || {}).sort(([a], [b]) => a.localeCompare(b))) for (const r of Object.values(d.dishes || {})) if (r && r.end !== undefined && r.end - r.start >= 60000) xs.push((r.end - r.start) / 60000);
   const last = xs.slice(-10).sort((a, b) => a - b);

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { seed } from '../src/model/seed';
 import { sample } from './fixture';
-import { merge, stamp } from '../src/model/merge';
+import { compact, merge, same, stamp } from '../src/model/merge';
 import type { State } from '../src/model/types';
 
 const edit = (s: State, t: number, fn: (x: State) => void): State => { const n = structuredClone(s); fn(n); n.updatedAt = t; stamp(s, n, t); return n; };
@@ -11,12 +11,12 @@ describe('sync merge', () => {
   it('keeps work logged on both devices', () => {
     const base = seed();
     const mac = edit(base, 10, (s) => { s.logs.push(log('a', 20)); });
-    const phone = edit(base, 11, (s) => { s.logs.push(log('b', 15)); s.flares.push({ id: 'f', ts: 5 }); });
+    const phone = edit(base, 11, (s) => { s.logs.push(log('b', 15)); s.measures.push({ id: 'f', date: '2026-11-12', weight: 1, neck: 1, navel: 2 }); });
     const m1 = merge(mac, phone), m2 = merge(phone, mac);
     expect(m1.logs.map((l) => l.id).sort()).toEqual(['a', 'b']);
     expect(m1.logs.length).toBe(2);
     expect(m2.logs.length).toBe(2);
-    expect(m1.flares.length).toBe(1);
+    expect(m1.measures.length).toBe(1);
   });
   it('newest edit to the same record wins, either way round', () => {
     const base = sample();
@@ -39,11 +39,25 @@ describe('sync merge', () => {
     expect(got.missions.length).toBe(15);
   });
   it('copes with a copy from an older app version that lacks a collection', () => {
-    const old: any = structuredClone(sample()); delete old.achDefs; delete old.skills;
-    const cur = sample(); cur.achDefs = [{ id: 'x', title: 'X', sub: '', manual: true, t: 5 }];
-    expect(merge(cur, old).achDefs.length).toBe(1);
-    expect(merge(old, cur).achDefs.length).toBe(1);
+    const old: any = structuredClone(sample()); delete old.events; delete old.skills;
+    const cur = sample(); cur.events = [{ id: 'x', title: 'X', kind: 'event', date: '2026-11-12', start: 600, end: 660, travel: 0, t: 5 }];
+    expect(merge(cur, old).events.length).toBe(1);
+    expect(merge(old, cur).events.length).toBe(1);
     expect(merge(old, cur).skills.length).toBe(3);
+  });
+  it('trims old days, and an untrimmed copy does not bring it back', () => {
+    const full = sample(), plan = { sig: 'x', items: [], know: 1 };
+    full.deleted = {};
+    full.days = {
+      '2026-10-01': { t: 5, ft: { plan: 5, skipped: 5 }, plan, skipped: ['cards'] },
+      '2026-11-08': { t: 5, ft: { plan: 5, skipped: 5 }, plan, skipped: ['cards'] },
+      '2026-11-12': { t: 5, ft: { plan: 5 }, plan },
+    };
+    const small = compact(structuredClone(full), '2026-11-12');
+    expect(small.days['2026-10-01']).toEqual({ t: 5, skipped: ['cards'] });
+    expect(small.days['2026-11-08']).toEqual({ t: 5, ft: { skipped: 5 }, skipped: ['cards'] });
+    expect(small.days['2026-11-12'].plan).toEqual(plan);
+    for (const m of [merge(small, full), merge(full, small)]) expect(same(compact(m, '2026-11-12'), small)).toBe(true);
   });
   it('merging is stable', () => {
     const a = edit(seed(), 10, (s) => { s.logs.push(log('a', 5)); });

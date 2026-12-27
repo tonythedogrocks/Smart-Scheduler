@@ -41,7 +41,7 @@ if (data) {
       walk(v);
     }
   };
-  walk([s.skills, s.objectives, s.missions, s.events, s.achDefs, s.settings]);
+  walk([s.skills, s.objectives, s.missions, s.events, s.settings]);
   const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const res = [...terms].filter((t) => !allow.has(t)).map((t) => [t, new RegExp(`(?<![a-z0-9])${esc(t)}(?![a-z0-9])`, 'i')]);
   for (const [f, t] of text) { const low = t.toLowerCase(); for (const [term, re] of res) if (low.includes(term) && re.test(t)) bad.push(`${f}: "${term}"`); }

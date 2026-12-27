@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { S, L, actions, go, setLocal } from '../model/store';
 import { AHEAD, dayView } from '../model/vm';
-import { GRACE, planSig } from '../model/planner';
+import { GRACE, planSig } from '../model/layout';
 import { liveRun } from '../model/learn';
 import { eatingNow } from '../model/schedule';
 import { isFresh, onSyncStatus, syncStatus } from '../model/sync';
@@ -9,7 +9,7 @@ import type { PlanSnap } from '../model/types';
 import { addDays, dateOf, fmtDate, fmtDay, fmtLong, minsOf, nowTs } from '../model/time';
 import { useStore, useTick } from './bits';
 import { Panel } from './Panel';
-import { Settings } from './Extra';
+import { Settings } from './Settings';
 
 const Back = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <button type="button" class="back" onClick={onClick}>

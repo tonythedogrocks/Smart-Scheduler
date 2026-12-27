@@ -31,9 +31,11 @@ Data is stored on each device and merged record by record into `state.json` in a
 
 - `src/model/types.ts`: the shape of the data. `seed.ts`: empty starting state and default settings.
 - `src/model/schedule.ts`: the fixed day (wake, meals, commitments with travel, Off Duty, sleep).
-- `src/model/planner.ts`: the deadline forecast and each day's layout.
-- `src/model/learn.ts`: what's learned from real runs (durations, chore gaps, usual busy time).
+- `src/model/tasks.ts`: what a task is, how it's named, when it's due. `chores.ts`: chore gaps and steps.
+- `src/model/forecast.ts`: when each goal lands, and the warnings.
+- `src/model/needs.ts`: what a day needs, ranked. `layout.ts`: placing it on the clock.
+- `src/model/learn.ts`: what's learned from real runs (durations, usual busy time, best times of day).
 - `src/model/store.ts`: state on this device, and every change the app can make.
-- `src/model/merge.ts`, `src/model/sync.ts`: record-level merge and GitHub sync. `inbox.ts`: PDF text to the private repo.
-- `src/model/vm.ts`, `src/ui/`: the day's timeline, an item's panel, Settings.
+- `src/model/merge.ts`, `src/model/sync.ts`: record-level merge (with trimming of old days) and GitHub sync. `inbox.ts`: PDF text to the private repo.
+- `src/model/vm.ts`: the day's timeline. `src/ui/App.tsx`: the pages. `Panel.tsx`: an opened item (`Task.tsx`, `Meal.tsx`: its buttons). `Settings.tsx`.
 - `tests/fixture.ts`: made-up sample data. `tests/real.test.ts`: checks against the private data, only when `LB_DATA` is set.

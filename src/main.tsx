@@ -1,7 +1,4 @@
 import { render } from 'preact';
-import '@fontsource/bangers/400.css';
-import '@fontsource/comic-neue/400.css';
-import '@fontsource/comic-neue/700.css';
 import './styles.css';
 import { App } from './ui/App';
 import { load } from './model/store';

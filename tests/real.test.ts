@@ -1,7 +1,8 @@
 // Checks the plan made from the owner's real data (never stored here) against rules that must always hold.
 // Runs only when LB_DATA points at the private state.json:  LB_DATA=/path/state.json npx vitest run tests/real.test.ts
 import { it, expect } from 'vitest';
-import { forecast, layoutDay, type PlanItem } from '../src/model/planner';
+import { forecast } from '../src/model/forecast';
+import { layoutDay, type PlanItem } from '../src/model/layout';
 import { withDefaults } from '../src/model/seed';
 import { eventsOn } from '../src/model/schedule';
 import { addDays } from '../src/model/time';

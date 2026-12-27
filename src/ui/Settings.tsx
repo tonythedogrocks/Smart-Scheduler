@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { S, actions, toast } from '../model/store';
 import { dateOf, fmtT, nowTs } from '../model/time';
 import { fromHM, toHM } from './bits';
-import { getCfg, onSyncStatus, setCfg, syncNow, syncStatus } from '../model/sync';
+import { getCfg, isOffline, onSyncStatus, setCfg, syncNow, syncStatus } from '../model/sync';
 import { sendFiles, type Sent } from '../model/inbox';
 
 /** Pull the latest, throw away today's saved plan so it's rebuilt, push that, then reload the app. */
@@ -114,7 +114,7 @@ function SendFiles() {
     if (!files.some((f) => /\.pdf$/i.test(f.name))) { setMsg('No PDFs in what you picked.'); return; }
     setBusy(true); setSent([]);
     try { const got = await sendFiles(files, setMsg); setSent(got); setMsg(`Sent ${got.length} ${got.length === 1 ? 'file' : 'files'}. Tell Claude they're in.`); }
-    catch (err: any) { setMsg(err?.message === 'Failed to fetch' ? 'Offline. Try again when you are connected.' : err?.message || 'Something went wrong.'); }
+    catch (err: any) { setMsg(isOffline(err) ? 'Offline. Try again when you are connected.' : err?.message || 'Something went wrong.'); }
     finally { setBusy(false); }
   };
   return (

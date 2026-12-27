@@ -1,9 +1,8 @@
 import type { State, Mission } from './types';
-import { addDays, dateOf, diffDays, minsOf, parseD, weekStart, weekday } from './time';
+import { addDays, dateOf, minsOf, weekStart, weekday } from './time';
+import { clamp, logMin } from './tasks';
 import { eventsOn, holidayName } from './schedule';
 
-const mins = (l: { start: number; end: number }) => (l.end > 0 ? Math.max(1, (l.end - l.start) / 60000) : 0);
-const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 /** The timer that's going: started today, or before midnight and still going (after 4 hours: forgotten). */
 export const liveRun = (s: State, now: number) => (s.running && (dateOf(s.running.startedAt) === dateOf(now) || now - s.running.startedAt < 4 * 3600000) ? s.running : undefined);
@@ -22,8 +21,8 @@ export function factor(s: State, missionId: string): number {
   const runs: [number, number][] = []; // [minutes spent, minutes the estimate gave for what got done]
   for (const l of s.logs) {
     if (l.missionId !== missionId || !real(l)) continue;
-    if (m?.kind === 'work' && m.minutes > 0) { if (l.units > 0) runs.push([mins(l), l.units * m.minutes]); }
-    else if (l.done && l.plannedMin > 0) runs.push([mins(l), l.plannedMin]);
+    if (m?.kind === 'work' && m.minutes > 0) { if (l.units > 0) runs.push([logMin(l), l.units * m.minutes]); }
+    else if (l.done && l.plannedMin > 0) runs.push([logMin(l), l.plannedMin]);
   }
   if (runs.length < 3) return 1;
   const recent = runs.slice(-10).reverse();
@@ -48,7 +47,7 @@ export const isExercise = (m?: Mission) => !!m && m.kind !== 'habit' && m.kind !
 export function exerciseMinWeek(s: State, weekStartDate: string): number {
   const ph = new Map<string, Mission>(s.missions.map((m) => [m.id, m]));
   const end = addDays(weekStartDate, 7);
-  let t = s.logs.filter((l) => l.date >= weekStartDate && l.date < end && isExercise(ph.get(l.missionId))).reduce((a, l) => a + mins(l), 0);
+  let t = s.logs.filter((l) => l.date >= weekStartDate && l.date < end && isExercise(ph.get(l.missionId))).reduce((a, l) => a + logMin(l), 0);
   for (const e of s.events) if (e.date && e.date >= weekStartDate && e.date < end && e.kind === 'workout') t += e.exerciseMin ?? e.end - e.start;
   // biking there and back counts: commitments (dated or weekly) and errands done by bike
   for (let i = 0; i < 7; i++) for (const e of eventsOn(s, addDays(weekStartDate, i))) if (e.bike || (e.kind === 'shift' && s.settings.shift.bike)) t += e.travel + (e.travelBack ?? e.travel);
@@ -56,52 +55,17 @@ export function exerciseMinWeek(s: State, weekStartDate: string): number {
   return t;
 }
 
-const spikeIn = (s: State, from: number, to: number) => {
-  const f = s.flares.filter((x) => x.ts >= from && x.ts < to);
-  return f.length >= 2 || f.some((x) => (x.rating ?? 0) >= 7);
-};
-
 /**
  * Weekly exercise ceiling. Starts at the low end of the guideline and grows about 10% a week,
- * but only after a week where most of it was actually done and flares stayed quiet.
- * A week with a flare spike steps it back. Never below the start or above the top.
+ * but only after a week where most of it was actually done. Never above the top.
  */
-export function exerciseCeiling(s: State, today: string): { cap: number; done: number; growing: boolean } {
+export function exerciseCeiling(s: State, today: string): number {
   const { exStart, exTop, exGrowth } = s.settings;
   const first = Object.keys(s.days).sort()[0] || today;
-  let wk = weekStart(first <= today ? first : today), cap = exStart, growing = true;
+  let wk = weekStart(first <= today ? first : today), cap = exStart;
   const cur = weekStart(today);
-  while (wk < cur) {
-    const t0 = parseD(wk).getTime() - 12 * 3600000, t1 = t0 + 7 * 86400000;
-    if (spikeIn(s, t0, t1)) { cap = Math.max(exStart, cap * (1 - exGrowth)); growing = false; }
-    else if (exerciseMinWeek(s, wk) >= cap * 0.6) { cap = Math.min(exTop, cap * (1 + exGrowth)); growing = true; }
-    else growing = false;
-    wk = addDays(wk, 7);
-  }
-  return { cap: Math.round(cap / 5) * 5, done: exerciseMinWeek(s, cur), growing };
-}
-
-/** Days between runs of a repeating chore: the mission's setting until there are 2 real gaps to learn from. */
-export function choreInterval(s: State, m: Mission): { days: number; learned: boolean } {
-  const ends = [...new Set(s.logs.filter((l) => l.missionId === m.id && l.done && l.step === (m.steps?.length || 1) - 1).map((l) => l.date))].sort();
-  if (m.lastAt && !ends.includes(m.lastAt)) ends.push(m.lastAt), ends.sort();
-  const gaps = ends.slice(1).map((d, i) => diffDays(ends[i], d)).filter((g) => g > 0);
-  if (gaps.length < 2) return { days: m.everyDays || 7, learned: false };
-  const recent = gaps.slice(-6);
-  return { days: Math.max(1, Math.round(recent.reduce((a, b) => a + b, 0) / recent.length)), learned: true };
-}
-export function choreLast(s: State, m: Mission): string | null {
-  let d = m.lastAt || null;
-  for (const l of s.logs) if (l.missionId === m.id && l.done && l.step === (m.steps?.length || 1) - 1 && (!d || l.date > d)) d = l.date;
-  return d;
-}
-/** Date the chore is next needed, or null if it has never been done or dated. */
-export function choreDue(s: State, m: Mission): string | null {
-  const last = choreLast(s, m);
-  const due = last ? addDays(last, choreInterval(s, m).days) : null;
-  // asked for sooner (and not done since)
-  if (m.dueBy && (!last || last < m.dueBy) && (!due || m.dueBy < due)) return m.dueBy;
-  return due;
+  for (; wk < cur; wk = addDays(wk, 7)) if (exerciseMinWeek(s, wk) >= cap * 0.6) cap = Math.min(exTop, cap * (1 + exGrowth));
+  return Math.round(cap / 5) * 5;
 }
 
 export function bodyFat(neck: number, navel: number, height: number) {
@@ -127,4 +91,41 @@ export function expectedBusy(s: State, today: string, wd: number): number {
 export function realMisses(s: State, date: string): { m: string; at: number; skip?: boolean }[] {
   const logs = s.logs.filter((l) => l.date === date);
   return (s.days[date]?.misses || []).filter((x) => !logs.some((l) => l.missionId === x.m && minsOf(l.start) <= x.at + 5 && (l.end <= 0 || minsOf(l.end) >= x.at)));
+}
+
+// ---- When things get done: success by time of day x energy type, learned from what he marks.
+const BUCKETS = [720, 1020, 1260, 1e9]; // morning, afternoon, evening, night
+export const bucketOf = (min: number) => BUCKETS.findIndex((b) => min < b);
+export interface Odds {
+  rate: (type: string, b: number) => number; n: (type: string, b: number) => number;
+  /** how follow-through changes with minutes already done that day (1 = no change) */
+  load: (doneMin: number) => number;
+}
+/** Minutes already done that day count in bands: fresh, warmed up, a lot done, a heavy day. */
+const LOAD_BANDS = [60, 150, 270, 1e9];
+const loadBand = (min: number) => LOAD_BANDS.findIndex((b) => min < b);
+/** How much less likely something is to happen for each hour it's put off (until his own data says otherwise). */
+export const DELAY_KEEP = 0.97;
+
+export function successOdds(s: State, today: string): Odds {
+  const en = new Map(s.missions.map((m) => [m.id, m.energy]));
+  const c = new Map<string, { n: number; ok: number }>();
+  const add = (k: string, ok: number) => { const x = c.get(k) || { n: 0, ok: 0 }; x.n++; x.ok += ok; c.set(k, x); };
+  const from = addDays(today, -90);
+  // minutes he had already logged that day before a given time
+  const doneBefore = (d: string, at: number) => s.logs.filter((l) => l.date === d && l.end > 0 && minsOf(l.end) <= at).reduce((x, l) => x + logMin(l), 0);
+  for (const l of s.logs) if (l.date >= from && l.date < today && l.end > 0) {
+    const ok = l.done ? 1 : 0.5, at = minsOf(l.start);
+    add(`${en.get(l.missionId) || 'none'}|${bucketOf(at)}`, ok); add(`load|${loadBand(doneBefore(l.date, at))}`, ok); add('load|all', ok);
+  }
+  for (const [d] of Object.entries(s.days)) if (d >= from && d < today) for (const x of realMisses(s, d)) {
+    add(`${en.get(x.m) || 'none'}|${bucketOf(x.at)}`, 0); add(`load|${loadBand(doneBefore(d, x.at))}`, 0); add('load|all', 0);
+  }
+  const r = (k: string) => { const x = c.get(k); return ((x?.ok || 0) + 1.2) / ((x?.n || 0) + 2); };
+  return {
+    rate: (type, b) => r(`${type}|${b}`),
+    n: (type, b) => c.get(`${type}|${b}`)?.n || 0,
+    // a band with little data stays close to no change
+    load: (min) => { const k = `load|${loadBand(min)}`, n = c.get(k)?.n || 0; return 1 + (r(k) / r('load|all') - 1) * (n / (n + 5)); },
+  };
 }

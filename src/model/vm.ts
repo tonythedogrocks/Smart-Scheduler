@@ -1,13 +1,14 @@
 import type { State } from './types';
 import { addDays, fmtT } from './time';
-import { forecast, layoutDay, type DayPlan, type Forecast, type PlanItem } from './planner';
+import { forecast, type Forecast, type Must } from './forecast';
+import { layoutDay, type DayPlan, type PlanItem } from './layout';
 import { eventsOn } from './schedule';
 import { nice } from './seed';
 
 /** One row on the timeline, and what tapping it can do. */
 export interface PanelVM {
   key: string; start: number; time: string; h: string; t: string; m?: string; d?: string; kick?: string; color?: string;
-  fixed?: boolean; past?: boolean; now?: boolean; done?: boolean; running?: boolean; must?: 'final' | 'danger' | 'caution';
+  fixed?: boolean; past?: boolean; now?: boolean; done?: boolean; running?: boolean; must?: Must;
   missionId?: string; units?: number; baseMin?: number; min?: number; step?: number; logId?: string;
   act: 'mission' | 'meal' | 'cook' | 'dishes' | 'morning' | 'choice' | 'event' | 'info';
   evtId?: string; date: string; meal?: 'lunch' | 'dinner';

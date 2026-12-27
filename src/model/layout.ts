@@ -1,0 +1,466 @@
+import type { State, Mission, Evt } from './types';
+import { addDays, dateOf, diffDays, minsOf, weekStart } from './time';
+import { eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, sunTimes, wakeFor, type Block } from './schedule';
+import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successOdds } from './learn';
+import { choreComesUp, choreDue } from './chores';
+import type { Forecast, Must, Need } from './forecast';
+import { dayNeeds, lateTag, R, wt } from './needs';
+import { describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, nextLabels, rotationAt, round5, weeklyTarget } from './tasks';
+
+/**
+ * How a day gets planned. No levels: the whole free day is filled, most important work first.
+ *
+ * What (the ranking):
+ *   see R below: FINAL SHOT, due today, fitness, core floor, DANGER ZONE, deadline work, the rest of the floor,
+ *   big goals up to their weekly targets, leisure, getting ahead, smaller goals, anything beyond targets.
+ * How much he really gets done (learned from what he marks) paces the deadlines and drives the warnings.
+ * When: each task goes where tasks like it most often get done (time of day x energy type), the most important first.
+ */
+export interface PlanItem {
+  key: string; start: number; end: number; title: string; sub?: string; detail?: string;
+  kind: 'mission' | 'fixed';
+  missionId?: string; units?: number; baseMin?: number; min?: number; step?: number;
+  done?: boolean; running?: boolean; now?: boolean; past?: boolean; logId?: string;
+  /** FINAL SHOT: skipping it today loses a deadline even giving everything (Off Duty included);
+   *  DANGER ZONE: its deadline is missed even at his best pace; CAUTION: missed at his usual pace. */
+  must?: Must;
+  block?: Block;
+}
+export const GRACE = 5;
+
+const hash = (str: string) => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
+
+/** What today's plan depends on: when any of it changes, the day is re-planned (time passing alone doesn't). */
+declare const __BUILD__: number;
+/** This copy's app version: a plan made by a different version is rebuilt. */
+const APP_BUILD = typeof __BUILD__ === 'number' ? __BUILD__ : 0;
+
+export function planSig(s: State, date: string): string {
+  const { plan, t, ft, misses, ...d } = s.days[date] || {};
+  const ms = JSON.stringify(s.missions.filter((m) => !m.archived).map(({ unitsLeft, doneAt, t: _t, ...rest }) => rest));
+  return String(hash(JSON.stringify([d, eventsOn(s, date).map((e) => [e.id, e.start, e.end, e.travel, e.travelBack]), realMisses(s, date).length, s.settingsT || 0, ms, APP_BUILD])));
+}
+
+/** Lay a day out on the clock: fixed blocks, then the day's needs in ranking order into their best times. */
+/** Today's plan, plus (when it was needed) how much later tonight's bedtime moved and for what. */
+export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string };
+
+/**
+ * Lay a day out. If something from the top of the ranking (FINAL SHOT, due today, fitness, core floor, DANGER ZONE)
+ * doesn't fit, bedtime (and the next wake-up) may move up to an hour later to make room: never shorter sleep, only when
+ * the next morning allows it, at most twice a week.
+ */
+export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
+  const base = layoutCore(s, fc, date, now) as DayPlan;
+  const missing = (base as any).missing as string[] | undefined;
+  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today) return base;
+  if (date === fc.today && (s.running || s.days[date]?.plan?.sig === planSig(s, date))) return base;
+  const ws = weekStart(date);
+  let used = 0; for (let d = ws; weekStart(d) === ws; d = addDays(d, 1)) if (d !== date && s.days[d]?.sleepShift) used++;
+  if (used >= 2) return base;
+  const next = addDays(date, 1), normalWake = wakeFor(s, next);
+  const title = s.missions.find((m) => m.id === missing[0])?.title || '';
+  for (let shift = 15; shift <= 60; shift += 15) {
+    const s2: State = { ...s, days: { ...s.days, [date]: { ...(s.days[date] || {}), sleepShift: shift, sleepShiftFor: title } }, updatedAt: -1 };
+    if (wakeFor(s2, next) !== normalWake + shift) break; // the next morning doesn't allow it
+    const got = layoutCore(s2, fc, date, now) as DayPlan;
+    if (!((got as any).missing as string[]).length) { got.sleepShift = shift; got.sleepShiftFor = title; return got; }
+  }
+  return base;
+}
+
+function layoutCore(s: State, fc: Forecast, date: string, now: number): PlanItem[] {
+  const flex = eventsOn(s, date).find((e) => e.leaveWindow);
+  if (flex) return flexDay(s, fc, date, now, flex);
+  const today = fc.today, isToday = date === today, tIdx = diffDays(today, date);
+  const fixed = fixedBlocks(s, date);
+  const nowMin = isToday ? minsOf(now) : date < today ? 1e9 : -1;
+  const mb0 = fixed.find((b) => b.key === 'f:morning');
+  const leftHome = !!mb0 && fixed.some((b) => b.key !== 'f:morning' && b.blocking && (b.kind === 'travel' || b.kind === 'event') && b.start >= mb0.end && b.start <= nowMin);
+  const run = isToday ? liveRun(s, now) : undefined;
+  // no Done tapped, but he's clearly past it: he left, started or logged something (chore steps don't count), ate, or it's lunchtime
+  const movedOn = leftHome || (!!run && run.step === undefined) || !!s.days[date]?.ate || fixed.some((b) => b.kind === 'meal' && b.start <= nowMin)
+    || s.logs.some((l) => l.date === date && l.step === undefined && l.end > 0 && minsOf(l.start) >= (mb0?.start ?? 0));
+  const morningOpen = isToday && !s.days[date]?.morningEnd && !movedOn;
+  if (morningOpen && mb0 && mb0.end < round5(nowMin)) mb0.end = round5(nowMin);
+  if (isToday) for (const meal of ['lunch', 'dinner'] as const) {
+    const r = s.days[date]?.dishes?.[meal]; if (!r || r.end !== undefined) continue;
+    const b = fixed.find((x) => x.key === (meal === 'lunch' ? 'f:dishes1' : 'f:dishes2'));
+    if (b && b.end < round5(nowMin) && nowMin < b.start + 60) b.end = round5(nowMin);
+  }
+  const eating = isToday ? eatingNow(s, date, nowMin) : null;
+  if (eating) { const mb = fixed.find((b) => b.kind === 'meal' && b.meal === eating); if (mb && mb.end < round5(nowMin)) { mb.end = round5(nowMin); for (const o of fixed) if (o.kind === 'offduty' && o.start >= mb.start && o.start < mb.end) o.start = Math.min(o.end, mb.end); } }
+  const byId = new Map(s.missions.map((m) => [m.id, m]));
+  const items: PlanItem[] = fixed.map((b) => ({ key: b.key, start: b.start, end: b.end, title: b.title, sub: b.sub, kind: 'fixed' as const, block: b, past: (b.kind === 'note' ? b.start + 60 : b.end) <= nowMin && !(morningOpen && b.key === 'f:morning') }));
+  const tagOf = (id: string, row?: number): PlanItem['must'] => fc.must[id]?.kind ?? lateTag(s, fc, id) ?? (row === R.final || row === R.danger ? 'danger' : undefined);
+  const occ = new Map<string, number>();
+  const keyFor = (id: string) => { const n = occ.get(id) || 0; occ.set(id, n + 1); return `m:${id}:${n}`; };
+  const label = (m: Mission, min: number, units: number, skip = 0) => {
+    const bits: string[] = [];
+    if (m.rotation?.length) bits.push(rotationAt(s, m, skip).title);
+    const named = m.kind === 'work' ? nextLabels(m, units, skip) : [];
+    if (named.length) bits.push(describeUnits(named));
+    else if (m.kind === 'work' && m.unitName && m.unitsTotal) {
+      const at = m.unitsTotal - (m.unitsLeft || 0) + 1 + skip;
+      bits.push(units > 1 ? `${m.unitName}s ${at} to ${Math.min(m.unitsTotal, at + units - 1)} of ${m.unitsTotal}` : `${m.unitName} ${Math.min(at, m.unitsTotal)} of ${m.unitsTotal}`);
+    }
+    bits.push(m.kind === 'habit' ? `${min} min` : `about ${min} min`);
+    if (m.energy !== 'none' && m.kind === 'habit') bits.push(m.energy[0].toUpperCase() + m.energy.slice(1));
+    return bits.join(' · ');
+  };
+  for (const l of s.logs.filter((x) => x.date === date && x.done && x.end > 0).sort((a, b) => a.start - b.start)) {
+    const m = byId.get(l.missionId); if (!m) continue;
+    const stepT = l.step !== undefined ? m.steps?.[l.step]?.title : undefined;
+    items.push({ key: l.step !== undefined ? `c:${m.id}:${l.step}` : `l:${l.id}`, start: minsOf(l.start), end: Math.max(minsOf(l.start) + 1, minsOf(l.end)), title: stepT || m.title, sub: `${Math.max(1, Math.round((l.end - l.start) / 60000))} min`, detail: m.note, kind: 'mission', missionId: m.id, done: true, logId: l.id });
+  }
+  if (date < today || tIdx > 14) return items.sort((a, b) => a.start - b.start);
+
+  let slots = freeSlots(fixed, round5(nowMin));
+  const carve = (a: number, len: number) => { slots = slots.flatMap(([x, y]) => (y <= a || x >= a + len ? [[x, y]] : [[x, a], [a + len, y]].filter(([p, q]) => q - p >= 5)) as [number, number][]); };
+  const used = new Map<string, number>(); // units/blocks already on the clock today, for naming the next ones
+  if (run) {
+    const m = byId.get(run.missionId);
+    if (m) {
+      const st = minsOf(run.startedAt) - (dateOf(run.startedAt) < date ? 1440 : 0), min = Math.round(run.plannedMin * factor(s, m.id)), end = Math.max(round5(nowMin), st + min);
+      slots = slots.flatMap(([a, b]) => (b <= end ? [] : [[Math.max(a, round5(end)), b] as [number, number]]));
+      items.push({ key: run.step !== undefined ? `c:${m.id}:${run.step}` : `r:${m.id}`, start: Math.max(0, st), end, title: run.step !== undefined ? m.steps?.[run.step]?.title || m.title : m.title, sub: label(m, min, run.units), detail: detailOf(s, m), kind: 'mission', missionId: m.id, units: run.units, baseMin: run.plannedMin, min, step: run.step, running: true });
+      used.set(m.id, m.rotation?.length ? 1 : run.units);
+    }
+  }
+  /** Name each task's unfinished blocks in time order from where the task stands now (blocks land out of
+   *  order, and what's done since a plan was made moves every later block's label on). */
+  const rename = (pre0: Map<string, number>) => {
+    for (const id of new Set(items.filter((x) => x.missionId && !x.done).map((x) => x.missionId!))) {
+      const m = byId.get(id);
+      if (!m || !((m.kind === 'work' && (m.labels?.length || m.unitName)) || m.rotation?.length)) continue;
+      let skip = (run?.missionId === id ? (m.rotation?.length ? 1 : run.units) : 0) + (pre0.get(id) || 0);
+      for (const it of items.filter((x) => x.missionId === id && !x.done && !x.running && x.units && x.step === undefined).sort((x, y) => x.start - y.start)) {
+        it.sub = label(m, it.min || 0, it.units!, skip);
+        if (m.rotation?.length) it.detail = detailOf(s, m, skip);
+        skip += m.rotation?.length ? 1 : it.units!;
+      }
+    }
+  };
+  // the plan made earlier today stands until something it depends on changes
+  const saved = isToday ? s.days[date]?.plan : undefined;
+  // (a timer running well past the start of what's next: the rest is shown after it, not at times already gone)
+  const overrun = !!run && !!saved?.items.some((p) => p.start + GRACE <= nowMin);
+  if (saved && !overrun && saved.sig === planSig(s, date)) {
+    const gone = (id: string) => { const m = byId.get(id); return !m || m.archived || (m.kind === 'work' && (m.unitsLeft ?? 0) <= 0); };
+    for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(tagOf(p.missionId) ? { must: tagOf(p.missionId) } : {}) });
+    rename(new Map());
+    return finish(items, isToday, nowMin);
+  }
+
+  const sab = isRestDay(s, date);
+  const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = dayNeeds(s, fc, date, run);
+
+  // ---- When: success odds for its kind of work at each time of day; one or two untested times a day to learn.
+  const odds = successOdds(s, today);
+  const typeOf = (m: Mission) => m.energy;
+  const openBuckets = [...new Set(slots.flatMap(([a, b]) => { const out: number[] = []; for (let x = a; x < b; x += 15) out.push(bucketOf(x)); return out; }))];
+  const explore = new Map<string, number>();
+  {
+    const cands = needs.filter((n) => n.row >= R.big && !fc.must[n.missionId]).map((n) => byId.get(n.missionId)!).filter((m) => openBuckets.some((b) => odds.n(typeOf(m), b) < 6));
+    const h = hash(date);
+    for (let i = 0; i < Math.min(2, cands.length); i++) {
+      const m = cands[(h + i * 7) % cands.length];
+      if (explore.has(m.id)) continue;
+      const b = openBuckets.filter((x) => odds.n(typeOf(m), x) < 6).sort((x, y) => odds.n(typeOf(m), x) - odds.n(typeOf(m), y))[0];
+      explore.set(m.id, b);
+    }
+  }
+  const sun = s.settings.sun ? sunTimes(date, s.settings.sun.lat, s.settings.sun.lon) : null;
+  const deps = (id: string) => { const m = byId.get(id); return [...(m?.after || []), ...(m?.afterNoWait || [])].filter((x) => x !== id); };
+  const allDeps = (id: string, seen = new Set<string>()): Set<string> => { for (const d of deps(id)) if (!seen.has(d)) { seen.add(d); allDeps(d, seen); } return seen; };
+  const unplaced = new Set<string>();
+  const gap = s.settings.mealGap;
+
+  /** Limits a task can't break: meal waits, daylight, its window, an exam the same day, what it waits on. */
+  const limits = (m: Mission) => {
+    const ride = !!m.bike && !!m.travel;
+    const gapM = m.mealGap ?? (ride && !m.workout ? 60 : gap);
+    const waits = m.workout || ride || m.mealGap !== undefined;
+    const bigGap = m.workout ? Math.max(gapM, s.settings.bigMealGap) : gapM * 2;
+    const forbid: [number, number][] = waits ? fixed.filter((b) => b.kind === 'meal').map((b) => [b.start, b.end + (b.big ? bigGap : gapM)] as [number, number]) : [];
+    if (waits && mb0) forbid.push([mb0.start, mb0.end + gapM]); // breakfast is the last part of the morning routine
+    if (waits) for (const e of eventsOn(s, date)) if (e.eating) forbid.push([e.start, e.end + gapM]);
+    let lo = 0, hi = 1e9;
+    if (m.daylight && sun) { lo = Math.ceil(sun[0] / 5) * 5; hi = Math.floor(sun[1]); }
+    if (m.window) { lo = Math.max(lo, m.window[0]); hi = Math.min(hi, m.window[1]); }
+    lo = Math.max(lo, s.days[date]?.notBefore?.[m.id] ?? 0); // this day only: not before a set time
+    const o = s.objectives.find((x) => x.id === m.objectiveId);
+    if (o?.due === date) { const ex = eventsOn(s, date).filter((e) => e.kind === 'exam'); if (ex.length) hi = Math.min(hi, ...ex.map((e) => e.start - e.travel)); }
+    for (const it of items) if (it.missionId && allDeps(m.id).has(it.missionId)) lo = Math.max(lo, it.end);
+    return { forbid, lo, hi, outdoor: !!m.outdoor || ride };
+  };
+  const placeAt = (m: Mission, at: number, len: number, units: number, row: number) => {
+    carve(at, len);
+    if (len >= 45) slots = slots.map(([x, y]) => (x === at + len ? [x + (s.settings.breakMin ?? 10), y] : [x, y]) as [number, number]).filter(([x, y]) => y - x >= 5);
+    const skip = used.get(m.id) || 0;
+    used.set(m.id, skip + (m.rotation?.length ? 1 : units));
+    items.push({ key: keyFor(m.id), start: at, end: at + len, title: m.title, sub: label(m, Math.round(len), units, skip), detail: detailOf(s, m, skip), kind: 'mission', missionId: m.id, units, baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, min: Math.round(len), ...(tagOf(m.id, row) ? { must: tagOf(m.id, row) } : {}) });
+  };
+  /** Best start for a task, or null. Scored by how often this kind of work gets done then. */
+  const startOfDay = isToday ? Math.max(round5(nowMin), mb0?.end ?? 0) : mb0?.end ?? 0;
+  const best = (m: Mission, len: number, row: number, extraForbid: [number, number][] = []): { a: number; sc: number } | null => {
+    // a task that has to come right after this one (strength after the back routine) and is on today's plan:
+    // this one goes where that one fits straight after it, with that one's own limits met
+    const next = needs.find((n) => byId.get(n.missionId)?.rightAfter === m.id && !items.some((i) => i.missionId === n.missionId));
+    if (next && !extraForbid.length) {
+      const nl = limits(byId.get(next.missionId)!);
+      const fb: [number, number][] = [...nl.forbid.map(([f0, f1]) => [f0 - len, f1 - len] as [number, number]), [-1e9, nl.lo - len], [nl.hi - len - next.min, 1e9]];
+      const got = best(m, len + next.min, row, fb);
+      if (got) return got;
+    }
+    const L0 = limits(m), L = { ...L0, forbid: [...L0.forbid, ...extraForbid] };
+    // right after the one it follows, or not at all
+    const prev = m.rightAfter ? items.filter((i) => i.missionId === m.rightAfter).sort((x, y) => y.end - x.end)[0] : undefined;
+    // (only on days it's on the plan: otherwise this one is placed on its own)
+    if (m.rightAfter && !prev && needs.some((n) => n.missionId === m.rightAfter) && !unplaced.has(m.rightAfter)) return null;
+    if (prev && !prev.done) {
+      const a = prev.end;
+      const ok = slots.some(([x, y]) => x <= a && a + len <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len) && a >= L.lo && a + len <= L.hi;
+      return ok ? { a, sc: 0 } : null;
+    }
+    const urgent = (row === R.final || row === R.danger || row === R.deadline) && (!!fc.must[m.id] || [...allDeps(m.id)].length === 0 && needs.some((n) => n.missionId !== m.id && allDeps(n.missionId).has(m.id)));
+    const ex = explore.get(m.id);
+    let top: { a: number; sc: number } | null = null;
+    for (const [x, y] of slots) for (let a = round5(Math.max(x, L.lo)); a + len <= Math.min(y, L.hi); a += 5) {
+      if (L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len)) continue;
+      const b = bucketOf(a);
+      // the odds it actually happens: how this kind of work goes at this time of day, how much will already be done
+      // by then, and how far off it is (the further off, the more can get in the way)
+      const before = items.filter((i) => i.kind === 'mission' && i.end <= a).reduce((x, i) => x + (i.end - i.start), 0);
+      const p = odds.rate(typeOf(m), b) * odds.load(before) * Math.pow(DELAY_KEEP, Math.max(0, a - startOfDay) / 60);
+      let sc = urgent ? -a / 1440 : p + (ex === b ? 1 : 0) - a / 1e6;
+      if (L.outdoor && sun && a >= sun[0] && a + len <= sun[1]) sc += 0.3;
+      if (m.doneBy !== undefined && a + len > m.doneBy) sc -= 0.5;
+      if (m.preferAfter?.some((p) => items.some((i) => i.missionId === p && i.end <= a))) sc += 0.05;
+      if (!top || sc > top.sc + 1e-9) top = { a, sc };
+    }
+    return top;
+  };
+  // regret: how much a task loses if it can't have its best time of day
+  const regret = (n: Need) => { const m = byId.get(n.missionId)!; const r = openBuckets.map((b) => odds.rate(typeOf(m), b)).sort((a, b) => b - a); return (r[0] || 0) - (r[1] ?? 0); };
+  const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
+  let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
+  while (queue.length) {
+    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
+    let n = queue.splice(i, 1)[0];
+    if (!chores && n.row > R.final) { placeChores(); chores = true; }
+    const m = byId.get(n.missionId)!;
+    if ([...allDeps(m.id)].some((d) => unplaced.has(d))) { unplaced.add(m.id); continue; }
+    // DANGER ZONE and FINAL SHOT work takes the earliest time it can, splitting across gaps (15 min or more),
+    // so no gap ahead of it is left to lower-ranked tasks
+    if ((n.row === R.final || n.row === R.danger) && m.kind === 'work' && n.units >= 2 && !m.travel) {
+      let left = n.units;
+      const per = n.min / n.units;
+      while (left > 0) {
+        let pick: { a: number; u: number } | null = null;
+        for (let u = left; u >= 1 && u * per >= 15; u--) { const g = best(m, Math.round(u * per), n.row); if (g && (!pick || g.a < pick.a)) pick = { a: g.a, u }; }
+        if (!pick) break;
+        placeAt(m, pick.a, Math.round(pick.u * per), pick.u, n.row); left -= pick.u;
+      }
+      if (left === 0) continue;
+      // what's left doesn't fit in a gap: it goes through the steps below (moving a task already on the clock included)
+      if (left < n.units) n = { ...n, units: left, min: Math.round(left * per) };
+    }
+    // same trip as another task on today's plan (two done at the same place): straight after it, no ride of its own;
+    // the ride home moves to after this one
+    const mate = m.withTrip ? items.find((i) => i.missionId === m.withTrip && !i.done && !i.running) : undefined;
+    if (mate) {
+      const tr = byId.get(m.withTrip!)?.travel || 0, own = Math.max(5, n.min - 2 * (m.travel || 0)), a = mate.end;
+      const L = limits(m);
+      if (slots.some(([x, y]) => x <= a + (s.settings.breakMin ?? 10) && a + own <= y) && !L.forbid.some(([f0, f1]) => a < f1 && f0 < a + own) && a + own <= L.hi) {
+        mate.end -= tr; mate.min = Math.round(mate.end - mate.start); if (mate.sub) mate.sub = mate.sub.replace(/about \d+ min/, `about ${mate.min} min`);
+        placeAt(m, mate.end, own + tr, n.units, n.row);
+        const it = items[items.length - 1]; it.sub = `${Math.round(own)} min, right after ${mate.title} · ride home after`;
+        continue;
+      }
+    }
+    let got = best(m, n.min, n.row);
+    // FINAL SHOT work that doesn't fit anywhere else may take Off Duty time
+    if (!got && n.row === R.final) {
+      const off = fixed.find((b) => b.kind === 'offduty');
+      if (off) { const keep = slots; slots = [...slots, [Math.max(off.start, round5(nowMin)), off.end] as [number, number]]; got = best(m, n.min, n.row); if (!got) slots = keep; }
+    }
+    // still no room: move one task already on the clock to another time, if that's what lets this one fit
+    if (!got && n.row <= R.danger) {
+      const movable = items.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId && !i.key.startsWith('c:') && i.missionId !== m.id);
+      for (const it of movable) {
+        const keep = { slots, items: [...items], used: new Map(used) };
+        items.splice(items.indexOf(it), 1);
+        slots = [...slots, [it.start, it.end] as [number, number]].sort((x, y) => x[0] - y[0]).reduce((acc, [x, y]) => { const l = acc[acc.length - 1]; if (l && x <= l[1]) l[1] = Math.max(l[1], y); else acc.push([x, y]); return acc; }, [] as [number, number][]);
+        const g = best(m, n.min, n.row);
+        if (g) {
+          placeAt(m, g.a, n.min, n.units, n.row);
+          const mo = byId.get(it.missionId!)!, len = it.end - it.start, g2 = best(mo, len, R.due);
+          if (g2) { carve(g2.a, len); items.push({ ...it, start: g2.a, end: g2.a + len }); got = g; break; }
+        }
+        slots = keep.slots; items.length = 0; items.push(...keep.items); used.clear(); keep.used.forEach((v, k) => used.set(k, v));
+      }
+      if (got) continue;
+    }
+    if (got) { placeAt(m, got.a, n.min, n.units, n.row); continue; }
+    // a task that can run shorter (down to its minimum) takes the longest stretch it fits in
+    if (m.minMinutes && m.kind !== 'work') {
+      let ok = false;
+      for (let len = n.min - 5; len >= m.minMinutes && !ok; len -= 5) { const g = best(m, len, n.row); if (g) { placeAt(m, g.a, len, 1, n.row); ok = true; } }
+      if (ok) continue;
+    }
+    // doesn't fit whole: work splits across the gaps that are left (15 min or more)
+    if (m.kind !== 'work' || n.units < 2 || m.travel) { unplaced.add(m.id); continue; }
+    let left = n.units;
+    const per = n.min / n.units;
+    while (left > 0) {
+      let ok = false;
+      for (let u = left; u >= 1 && u * per >= 15; u--) { const g = best(m, Math.round(u * per), n.row); if (g) { placeAt(m, g.a, Math.round(u * per), u, n.row); left -= u; ok = true; break; } }
+      if (!ok) break;
+    }
+    if (left > 0) unplaced.add(m.id);
+  }
+  if (!chores) placeChores();
+  // ---- Fill what's left of the day: more of the big goals, then smaller ones, then getting further ahead.
+  if (!sab) {
+    const order = extra.sort((a, b) => Number(isBig(b)) - Number(isBig(a)) || (b.priority || 0) - (a.priority || 0) || Number(!s.objectives.find((o) => o.id === a.objectiveId)?.due) - Number(!s.objectives.find((o) => o.id === b.objectiveId)?.due));
+    for (let guard = 0; guard < 40; guard++) {
+      let placed = false;
+      for (const m of order) {
+        if (unplaced.has(m.id) || (m.skipOn || []).includes(date) || s.days[date]?.skipped?.includes(m.id)) continue;
+        // getting further ahead on a deadline only happens on the day itself (later days would repeat it)
+        if (!isToday && m.kind === 'work' && !isBig(m)) continue;
+        const have = items.filter((i) => i.missionId === m.id && !i.done).reduce((a, i) => a + (i.end - i.start), 0) + s.logs.filter((l) => l.missionId === m.id && l.date === date && l.end > 0).reduce((a, l) => a + logMin(l), 0);
+        const room = capOf(m) - have;
+        const u1 = unit(m);
+        if (room < Math.min(15, u1)) continue;
+        const piece = Math.min(room, m.sessionMax || Math.max(u1, 30));
+        let units = 1, len = piece;
+        if (m.kind === 'work') {
+          const leftU = unitsLeftNow(m) - (used.get(m.id) || 0) + (run?.missionId === m.id ? run.units : 0);
+          units = Math.min(leftU, m.maxBlockUnits || 2, Math.max(1, Math.floor(piece / u1)));
+          if (units < 1 || units * u1 > room + 1) continue;
+          len = units * u1;
+        }
+        len += 2 * (m.travel || 0);
+        const g = best(m, Math.round(len), R.extra);
+        if (g) { placeAt(m, g.a, Math.round(len), units, R.extra); placed = true; }
+      }
+      if (!placed) break;
+    }
+  }
+  // later days: a rotation picks up after the sessions planned on the days before
+  if (!isToday) for (const m of s.missions) if (m.rotation?.length && !m.archived && m.kind !== 'work') {
+    let k = 0;
+    for (let d = today; d < date; d = addDays(d, 1)) {
+      const tgt = isBig(m) ? weeklyTarget(s, m, d, exCap) : m.weeklyMin || 0;
+      if (isExercise(m) && tgt > 0 && tgt < 7 * m.minutes && sessionDue(m, tgt, weekStart(d), d) && !(d === today && s.logs.some((l) => l.missionId === m.id && l.date === d && l.done))) k++;
+    }
+    pre.set(m.id, k);
+  }
+  joinTouching(items);
+  rename(pre);
+  const out = finish(items, isToday, nowMin);
+  (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];
+  return out;
+
+  /** Chores with steps: each step needs him home; the time between steps is free. */
+  function placeChores() {
+    for (const m of s.missions) {
+      if (m.kind !== 'chore' || m.archived || s.days[date]?.skipped?.includes(m.id)) continue;
+      const steps = m.steps?.length ? [...m.steps] : [{ at: 0, min: Math.round(m.minutes * factor(s, m.id)), title: m.title }]; // a one-step chore is timed, and learns its length
+      let ls = s.logs.filter((l) => l.missionId === m.id && l.date === date && l.step !== undefined);
+      // a load started on an earlier day and not finished carries over: its remaining steps come first, from the start of today
+      let carried = false;
+      if (!ls.some((l) => l.step === 0)) {
+        const start = s.logs.filter((l) => l.missionId === m.id && l.step === 0 && l.done && l.date < date && l.date >= addDays(date, -3)).sort((x, y) => y.start - x.start)[0];
+        const cyc = start ? s.logs.filter((l) => l.missionId === m.id && l.step !== undefined && l.date >= start.date && l.date <= date && l.start >= start.start) : [];
+        if (start && !cyc.some((l) => l.done && l.step === steps.length - 1)) { ls = cyc; carried = true; }
+      }
+      const doneAt = new Map<number, number>();
+      for (const l of ls) if (l.done) doneAt.set(l.step!, l.date === date ? Math.max(doneAt.get(l.step!) ?? 0, minsOf(l.end)) : 0);
+      if (doneAt.has(steps.length - 1)) continue;
+      const first = ls.filter((l) => l.step === 0).sort((x, y) => x.start - y.start)[0];
+      // a later day: only the day it comes up (the first with room from when it's due, then its usual gap apart), not every day after
+      if (!isToday && !choreComesUp(s, m, date, now, steps, carried ? steps.filter((_, i) => !doneAt.has(i)) : undefined)) continue;
+      if (!isToday && carried && date > addDays(today, 3)) continue;
+      let anchor = carried ? 0 : first ? minsOf(first.start) : run?.missionId === m.id && run.step === 0 ? minsOf(run.startedAt) : -1;
+      if (anchor < 0) {
+        const due = choreDue(s, m);
+        if (isToday && (!due || due > date)) continue;
+        const offB = fixed.find((x) => x.kind === 'offduty')!;
+        const free = [...slots, [offB.start, offB.end] as [number, number]];
+        const wake = mb0?.start ?? 0, span = steps[steps.length - 1].at + steps[steps.length - 1].min;
+        for (let t = Math.max(round5(nowMin), wake, s.days[date]?.notBefore?.[m.id] ?? 0); t + span <= offB.end; t += 5) if (steps.every((st) => free.some(([x, y]) => x <= t + st.at && t + st.at + st.min <= y))) { anchor = t; break; }
+        if (anchor < 0) continue;
+      }
+      let prevEnd = anchor, prevAt = 0, full = false;
+      // the last step is timed (folding and putting away varies): after 3 timed runs it takes their recent average
+      if (m.steps?.length) {
+        const li = steps.length - 1, runs = s.logs.filter((l) => l.missionId === m.id && l.done && l.step === li && l.end - l.start >= 60000).slice(-6).map((l) => (l.end - l.start) / 60000);
+        if (runs.length >= 3) steps[li] = { ...steps[li], min: Math.max(5, Math.round(runs.reduce((x, y) => x + y, 0) / runs.length / 5) * 5) };
+      }
+      steps.forEach((st, i) => {
+        if (doneAt.has(i)) { prevEnd = doneAt.get(i)!; prevAt = st.at + st.min; return; }
+        if (run?.missionId === m.id && run.step === i) return;
+        const want = i === 0 ? anchor : Math.max(prevEnd + (st.at - prevAt), round5(nowMin));
+        // free time first, then Off Duty; no room left today: it carries over to tomorrow
+        const slot = i === 0 ? [want] : [...slots, ...fixed.filter((x) => x.kind === 'offduty').map((x) => [x.start, x.end])].find(([x, y]) => y - Math.max(x, want) >= st.min);
+        if (!slot || full) { full = true; return; }
+        const at = Math.max(slot[0], want);
+        prevEnd = at + st.min; prevAt = st.at + st.min;
+        carve(at, st.min);
+        items.push({ key: `c:${m.id}:${i}`, start: at, end: at + st.min, title: st.title, sub: `${st.min} min · step ${i + 1} of ${steps.length}`, detail: 'Be home for each step. The time between steps is free.', kind: 'mission', missionId: m.id, units: 1, baseMin: st.min, min: st.min, step: i });
+      });
+    }
+  }
+}
+
+/** Pieces of the same task that ended up back to back are one block (nothing else in between). */
+export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[]) {
+  const open = (x: (typeof items)[number]) => !!x.missionId && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
+  for (const a of [...items].sort((x, y) => x.start - y.start)) {
+    if (!items.includes(a) || !open(a)) continue;
+    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end));
+    for (let b = next(); b; b = next()) {
+      a.end += b.end - b.start; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
+      if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
+      items.splice(items.indexOf(b), 1);
+    }
+  }
+}
+
+function finish(items: PlanItem[], isToday: boolean, nowMin: number): PlanItem[] {
+  items.sort((a, b) => a.start - b.start || a.end - b.end);
+  const cur = !isToday ? undefined : items.find((i) => i.running)
+    || items.find((i) => !i.done && !i.past && i.block?.kind !== 'note' && i.start <= nowMin + 5 && i.end > nowMin)
+    || items.find((i) => i.kind === 'mission' && !i.done && i.start <= nowMin && nowMin < i.start + GRACE);
+  if (cur) cur.now = true;
+  return items;
+}
+
+/** An event he lets the app time: the earliest start in its window that still fits the floor, FINAL STAND work and meals at home. */
+function flexDay(s: State, fc: Forecast, date: string, now: number, flex: Evt): PlanItem[] {
+  const [lo, hi] = flex.leaveWindow!, len = flex.end - flex.start;
+  const at = (start: number): State => ({ ...s, events: s.events.map((e) => (e.id === flex.id ? { ...e, start, end: Math.max(start + 1, start + len), leaveWindow: undefined } : e)) });
+  const floor = habitsDue(s, date).filter(isFloor).map((m) => m.id);
+  const others = eventsOn(s, date).filter((e) => e.id !== flex.id);
+  const clash = (t: number) => others.some((e) => t - flex.travel < e.end + (e.travelBack ?? e.travel) && e.start - e.travel < t + len);
+  for (let t = lo; t <= hi; t += 15) {
+    if (clash(t) && t + 15 <= hi) continue;
+    const items = layoutDay(at(t), fc, date, now);
+    const fl = items.find((i) => i.block?.evtId === flex.id && i.block.kind === 'event');
+    const mealOut = items.some((i) => i.block?.kind === 'note' && i.block.meal && fl && i.start < fl.start && !flex.meals?.includes(i.block.meal));
+    const ok = !mealOut && floor.every((id) => items.some((i) => i.missionId === id)) && Object.keys(fc.must).every((id) => items.some((i) => i.missionId === id));
+    if (ok || t + 15 > hi) return items;
+  }
+  return layoutDay(at(hi), fc, date, now);
+}
+
+/** First start today at or after `fromMin` with `len` free minutes, around fixed blocks and today's planned blocks. */
+export function nextGap(s: State, date: string, fromMin: number, len: number): number | null {
+  let slots = freeSlots(fixedBlocks(s, date), round5(fromMin));
+  for (const p of s.days[date]?.plan?.items || []) slots = slots.flatMap(([a, b]) => (p.end <= a || p.start >= b ? [[a, b]] : [[a, p.start], [p.end, b]]).filter(([x, y]) => y - x >= 5) as [number, number][]);
+  const g = slots.find(([a, b]) => b - a >= len);
+  return g ? g[0] : null;
+}

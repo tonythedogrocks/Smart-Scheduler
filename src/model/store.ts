@@ -2,7 +2,8 @@ import { get, set } from 'idb-keyval';
 import type { State, Evt, Log, PlanSnap } from './types';
 import { seed, withDefaults } from './seed';
 import { atMin, dateOf, minsOf, nowTs, uid } from './time';
-import { describeUnits, joinTouching, nextGap, nextLabels, planSig, GRACE } from './planner';
+import { joinTouching, nextGap, planSig, GRACE } from './layout';
+import { describeUnits, nextLabels } from './tasks';
 import { factor } from './learn';
 import { fixedBlocks } from './schedule';
 import { know, stamp } from './merge';
@@ -27,7 +28,7 @@ function persist() {
   saveT = setTimeout(() => { try { if (typeof indexedDB !== 'undefined') set(KEY, state).catch(() => {}); } catch { /* ignore */ } }, 50);
 }
 /** Change the data. A change that turns out to be nothing (returns false) saves and syncs nothing. */
-export function mutate(fn: (s: State) => void | false) {
+function mutate(fn: (s: State) => void | false) {
   const next: State = structuredClone(state);
   if (fn(next) === false) return;
   next.updatedAt = Date.now();

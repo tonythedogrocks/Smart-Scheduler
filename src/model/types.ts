@@ -29,7 +29,7 @@ export interface Mission {
   weeklyMin?: number;
   after?: string[];        // unlocks when these missions are complete
   clock?: boolean; waitDays?: number; // finishing starts a waiting period
-  workout?: boolean;       // respects meal gaps, eases when flares spike
+  workout?: boolean;       // respects meal gaps
   travel?: number;         // minutes each way (walk or bike) added around the block
   bike?: boolean;          // that travel is by bike: counts toward weekly exercise
   daylight?: boolean;      // only between sunrise and sunset
@@ -112,7 +112,6 @@ export interface DayRec {
   skipMeals?: ('lunch' | 'dinner')[]; // meals not happening this day
   rest?: boolean;          // this date is (true) or isn't (false) the rest day, overriding the usual one
   dishDuty?: boolean;      // dishes after lunch and dinner on this date, even if it's not a usual dish day
-  lateBy?: number;         // what-if only (never saved): minutes late getting up
   dishes?: Partial<Record<'lunch' | 'dinner', { start: number; end?: number }>>; // dishes he timed (timestamps)
   ate?: Partial<Record<'lunch' | 'dinner', { at: number; big?: boolean; end?: number }>>; // confirmed meals: start (minutes from midnight), whether it was large, and end: when he tapped done eating
   skipped?: string[];      // tasks he skipped for the day: off the plan until tomorrow
@@ -143,24 +142,14 @@ export interface Settings {
 /** A planned mission block, as laid out when today's plan was fixed. */
 export interface PlanSnap { key: string; missionId: string; start: number; end: number; title: string; sub?: string; detail?: string; units?: number; baseMin?: number; min?: number; step?: number }
 
-/** A day from the earlier app: time blocks with an energy signal (1 = finished on pace, 0.2 = missed). */
-export interface PriorDay { id: string; t?: number; date: string; level?: number; blocks: { s: number; e: number; v: number }[] }
-
-export interface AchDef { id: string; t?: number; title: string; sub: string; objectiveId?: string; missionId?: string; count?: number; manual?: boolean }
-
 export interface Running { missionId: string; units: number; plannedMin: number; startedAt: number; step?: number; ticked?: number }
 
 export interface State {
   v: 1;
   settings: Settings;
-  prior?: PriorDay[];      // history imported from the earlier app, for the energy model
-  skills: Skill[]; achDefs: AchDef[]; objectives: Objective[]; missions: Mission[]; events: Evt[];
+  skills: Skill[]; objectives: Objective[]; missions: Mission[]; events: Evt[];
   logs: Log[]; days: Record<string, DayRec>;
-  flares: { id: string; ts: number; rating?: number; t?: number }[];
-  doing: { id: string; ts: number; what: string; t?: number }[];
   measures: { id: string; date: string; weight: number; neck: number; navel: number; t?: number }[];
-  achievements: Record<string, string>;
-  claimed?: Record<string, string>; // achievements marked by hand
   running?: Running;
   deleted?: Record<string, number>; settingsT?: number; runningT?: number;
   updatedAt: number;

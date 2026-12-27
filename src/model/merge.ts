@@ -1,6 +1,8 @@
 import type { State } from './types';
+import { addDays } from './time';
 
-const COLS = ['prior', 'skills', 'achDefs', 'objectives', 'missions', 'events', 'logs', 'flares', 'doing', 'measures'] as const;
+/** Every list of records in the data. */
+export const COLS = ['skills', 'objectives', 'missions', 'events', 'logs', 'measures'] as const;
 type Rec = { id: string; t?: number };
 const bare = (r: any) => JSON.stringify({ ...r, t: undefined });
 
@@ -70,14 +72,19 @@ export function merge(a: State, b: State): State {
   }
   if ((b.settingsT || 0) > (a.settingsT || 0)) { out.settings = structuredClone(b.settings); out.settingsT = b.settingsT; }
   if ((b.runningT || 0) > (a.runningT || 0)) { out.running = b.running ? { ...b.running } : undefined; out.runningT = b.runningT; }
-  for (const key of ['achievements', 'claimed'] as const) {
-    const m: Record<string, string> = { ...(a[key] || {}) };
-    for (const [id, d] of Object.entries(b[key] || {})) m[id] = m[id] && m[id] < d ? m[id] : d;
-    out[key] = m;
-  }
   out.deleted = deleted;
   out.updatedAt = Math.max(a.updatedAt, b.updatedAt);
   return out;
+}
+
+/** Drop what old days no longer need: plans once the day is over, and after a month which device changed which field. */
+export function compact(s: State, today: string): State {
+  const over = addDays(today, -2), old = addDays(today, -30);
+  for (const [k, d] of Object.entries(s.days)) {
+    if (k < over) { delete d.plan; delete d.mealMoved; if (d.ft) { delete d.ft.plan; delete d.ft.mealMoved; } }
+    if (k < old) delete d.ft;
+  }
+  return s;
 }
 
 const canon = (v: any): any => {

@@ -2,7 +2,7 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 let offset = 0;
 export function setNowOverride(iso: string | null) { offset = iso ? new Date(iso).getTime() - Date.now() : 0; }
 export const nowTs = () => Date.now() + offset;
-export const dstr = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const dstr = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 export const parseD = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
 export const dateOf = (ts: number) => dstr(new Date(ts));
 export const addDays = (s: string, n: number) => { const d = parseD(s); d.setDate(d.getDate() + n); return dstr(d); };

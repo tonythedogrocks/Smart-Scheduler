@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { sample } from './fixture';
-import { forecast, layoutDay, planSig, type PlanItem } from '../src/model/planner';
+import { forecast } from '../src/model/forecast';
+import { layoutDay, planSig, type PlanItem } from '../src/model/layout';
 import { fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
 import { addDays, fmtT } from '../src/model/time';
 import type { State } from '../src/model/types';
@@ -231,7 +232,7 @@ describe('living through a day', () => {
     const before = S(); actions.mealLate('lunch'); expect(S()).toBe(before); setNowOverride(null);
   });
   it('starting one block of a task leaves its other blocks on the plan', async () => {
-    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time'); const { planSig } = await import('../src/model/planner');
+    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time'); const { planSig } = await import('../src/model/layout');
     setNowOverride(new Date(on(MON, 600)).toISOString()); const s = fresh(); const b = (key: string, start: number) => ({ key, missionId: 'exam-steps', start, end: start + 30, title: 'x', units: 1, baseMin: 30, min: 30 });
     s.days[MON] = { morningEnd: on(MON, 540) }; adopt(s); actions.savePlan(planSig(S(), MON), [b('m:exam-steps:1', 600), b('m:exam-steps:0', 900)]);
     actions.start('exam-steps', 1, 30, undefined, 'm:exam-steps:1');

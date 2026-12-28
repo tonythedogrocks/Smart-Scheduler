@@ -239,4 +239,16 @@ describe('living through a day', () => {
     const got = layoutDay(S(), forecast(S(), on(MON, 600)), MON, on(MON, 600)).filter((i) => i.missionId === 'exam-steps');
     expect(got.map((i) => [i.start, !!i.running])).toEqual([[600, true], [900, false]]); setNowOverride(null);
   });
+  it('a task that must be one block gets its time even on a day cut up by short ones', () => {
+    const s = sample(), d = '2026-11-12', now = new Date(d + 'T07:00').getTime();
+    s.missions = [{ id: 'long', objectiveId: '', title: 'Long block', kind: 'habit', energy: 'mental', minutes: 120, minLevel: 1, whole: true }] as any;
+    for (let k = 0; k < 6; k++) s.missions.push({ id: 'short' + k, objectiveId: '', title: 'Short ' + k, kind: 'habit', energy: 'none', minutes: 60, minLevel: 1, core: true } as any);
+    s.events = [{ id: 'e', title: 'Out', kind: 'event', date: d, start: 600, end: 720, travel: 0 }] as any; s.logs = [];
+    const items = layoutDay(s, forecast(s, now), d, now), long = items.filter((x) => x.missionId === 'long');
+    expect(long.length).toBe(1);
+    expect(long[0].end - long[0].start).toBe(120);
+    const plain = structuredClone(s); delete plain.missions[0].whole; plain.updatedAt++;
+    const count = (xs: PlanItem[]) => xs.filter((x) => x.missionId?.startsWith('short')).length;
+    expect(count(items)).toBe(count(layoutDay(plain, forecast(plain, now), d, now))); // nothing above it is dropped for it
+  });
 });

@@ -49,6 +49,7 @@ export interface Mission {
   inMorning?: boolean;     // done inside the morning routine on its days (every `everyDays` from `notBefore`), which runs longer by its minutes
   rightAfter?: string;     // starts the moment this other task ends (same day), or not that day
   leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals
+  whole?: boolean;         // one unbroken block: when short tasks leave no gap long enough, they're arranged around it
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   timeBox?: boolean;       // its length is the goal itself: planned as set, never scaled from timers
   untilDone?: string;      // habit: only until this task is finished (e.g. review until the exam)

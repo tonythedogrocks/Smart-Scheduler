@@ -1,6 +1,6 @@
 import type { State, Mission, Running } from './types';
 import { addDays, diffDays, weekStart } from './time';
-import { isRestDay } from './schedule';
+import { fixedBlocks, freeSlots, isRestDay } from './schedule';
 import { exerciseCeiling, exerciseMinWeek, factor, isExercise } from './learn';
 import type { Forecast, Must, Need } from './forecast';
 import { habitsDue, isBig, isFloor, lastDone, logMin, weeklyTarget } from './tasks';
@@ -37,6 +37,37 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
     return on.filter((_, q) => Math.ceil(((q + 1) * S) / n - 1e-9) - Math.ceil((q * S) / n - 1e-9) > 0); // first session at the start of the week
   };
   const sessionDue = (m: Mission, target: number, w: string, d: string) => sessionDays(m, target, w).includes(d);
+  /** Days this week for a goal done a set number of times a week (`sessions`): as far apart as they can be, last week's and
+   * next week's counted, on days with room for one; closer together, or on a full day, rather than not at all. */
+  const spreadDays = (m: Mission, w: string): string[] => {
+    const start = m.notBefore && m.notBefore > w ? m.notBefore : w, all: string[] = [];
+    for (let d = w; weekStart(d) === w; d = addDays(d, 1)) if (!isRestDay(s, d)) all.push(d);
+    const on = all.filter((d) => d >= start), of = m.sessions!;
+    const want = on.length < all.length ? Math.max(1, Math.round((of * on.length) / all.length)) : of;
+    const done = [...new Set(s.logs.filter((l) => l.missionId === m.id && l.done).map((l) => l.date))].sort();
+    const got = done.filter((d) => weekStart(d) === w), prev = done.filter((d) => d < w).pop();
+    const open = on.filter((d) => d >= today && !got.includes(d) && !s.days[d]?.skipped?.includes(m.id) && !(m.skipOn || []).includes(d));
+    const roomOn = new Map(open.map((d) => {
+      const slots = freeSlots(fixedBlocks(s, d), 0).filter(([a, b]) => b - a >= m.minutes);
+      const taken = habitsDue(s, d).reduce((a, h) => a + unit(h), 0) + s.missions.filter((x) => !x.archived && isExercise(x) && x.fitness && !(x.notBefore && d < x.notBefore))
+        .reduce((a, x) => { const t = weeklyTarget(s, x, d, exCap); return a + (t > 0 && t < 7 * x.minutes && sessionDue(x, t, w, d) ? unit(x) + 2 * (x.travel || 0) : 0); }, 0);
+      return [d, slots.length ? slots.reduce((a, [x, y]) => a + y - x, 0) - taken : -1];
+    }));
+    let top: { days: string[]; score: number[] } | null = null;
+    const pick = (from: number, days: string[]) => {
+      if (days.length === Math.min(open.length, Math.max(0, want - got.length))) {
+        const xs = [...got, ...days].sort(), gaps = xs.map((d, i) => (i ? diffDays(xs[i - 1], d) : prev ? diffDays(prev, d) : 99));
+        if (xs.length) gaps.push(diffDays(xs[xs.length - 1], addDays(xs[0], 7)));
+        const score = [-days.filter((d) => roomOn.get(d)! < m.minutes).length, Math.min(...gaps), Math.min(...days.map((d) => roomOn.get(d)!))];
+        const i = top ? score.findIndex((x, k) => x !== top!.score[k]) : 0;
+        if (!top || (i >= 0 && score[i] > top.score[i])) top = { days, score };
+        return;
+      }
+      for (let i = from; i < open.length; i++) pick(i + 1, [...days, open[i]]);
+    };
+    pick(0, []);
+    return top ? (top as { days: string[] }).days : [];
+  };
   // (a later day's share is counted from today, or its week's start: the days before it take theirs)
   const daysLeftInWeek = () => { let n = 0; for (let d = isToday || ws > today ? (isToday ? date : ws) : today; weekStart(d) === ws; d = addDays(d, 1)) if (!isRestDay(s, d)) n++; return Math.max(1, n); };
   // what earlier days of the plan already cover (for days after today)
@@ -124,13 +155,14 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
       const third = m.restBetween ? y1 : (y2 && y1) || (y1 && t1) || (t1 && t2);
       min = !todayDone && !third && (p >= 0 && sessionDue(m, target, ws, date) || (isToday && left > ahead)) ? u1 : 0;
     }
+    if (m.sessions) min = !todayDone && run?.missionId !== m.id && spreadDays(m, ws).includes(date) ? u1 : 0;
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
       const len = m.kind === 'work' ? units * u1 : Math.max(Math.min(u1, capOf(m)), Math.round(min / 5) * 5);
       if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, 1, len / n); }
       else add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0));
     }
-    if (!isExercise(m)) extra.push(m);
+    if (!isExercise(m) && !m.sessions) extra.push(m);
   }
 
   return { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue };

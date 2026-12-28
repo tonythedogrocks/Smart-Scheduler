@@ -269,4 +269,22 @@ describe('living through a day', () => {
     expect(ids(mk(false, ['full', 'short']))).toEqual([]);
     expect(ids(mk(false), '2026-11-13')).toEqual(['short']); // a day the full task isn't due
   });
+  it('sessions a week go as far apart as they can, and a missed one moves instead of being dropped', () => {
+    const week = ['09', '10', '11', '12', '13', '14'].map((d) => `2026-11-${d}`); // Monday to Saturday
+    const on = (today: string, logs: string[] = [], busy: string[] = []) => {
+      const s = sample(), now = new Date(today + 'T07:00').getTime(), at = (d: string) => new Date(d + 'T10:00').getTime();
+      s.days = {}; s.missions = [{ id: 'les', objectiveId: '', title: 'Lesson', kind: 'practice', energy: 'mental', minutes: 75, minLevel: 1, dailyCapMin: 75, sessions: 2, whole: true, guarantee: [{ from: '2026-01-01', min: 150 }] }] as any;
+      s.events = busy.map((d) => ({ id: d, title: 'Out', kind: 'event', date: d, start: 545, end: 1300, travel: 0 })) as any;
+      s.logs = logs.map((d) => ({ id: d, missionId: 'les', date: d, start: at(d), end: at(d) + 75 * 60000, plannedMin: 75, units: 1, done: true })) as any;
+      const fc = forecast(s, now);
+      return week.filter((d) => d >= today && layoutDay(s, fc, d, now).some((x) => x.missionId === 'les' && !x.done));
+    };
+    const [mon, tue, wed, thu, fri, sat] = week;
+    const gap = (xs: string[]) => (new Date(xs[1]).getTime() - new Date(xs[0]).getTime()) / 86400000;
+    expect(on(mon)).toHaveLength(2); expect(gap(on(mon))).toBeGreaterThanOrEqual(3);
+    expect(on(wed, [mon])).toEqual([thu]);
+    expect(on(thu, [mon], [thu])).toEqual([fri]);
+    expect(on(fri)).toEqual([fri, sat]);            // none yet: closer together rather than dropped
+    expect(on(mon, [], [mon, wed, thu, sat])).toEqual([tue, fri]);
+  });
 });

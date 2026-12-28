@@ -18,7 +18,7 @@ export function Settings() {
   const T = ({ label, k }: { label: string; k: 'wake' | 'lunchAt' | 'dinnerAt' | 'bedPrep' }) => (
     <label class="field">{label}<input type="time" value={toHM(st[k])} onChange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) actions.setSettings({ [k]: fromHM(v) }); }} /></label>
   );
-  const N = ({ label, k }: { label: string; k: 'offDutyMin' | 'mealGap' | 'dishesMin' | 'breakMin' }) => (
+  const N = ({ label, k }: { label: string; k: 'offDutyMin' | 'mealGap' | 'breakMin' }) => (
     <label class="field">{label}<input inputMode="numeric" value={String(st[k])} onChange={(e) => actions.setSettings({ [k]: Math.max(0, +(e.target as HTMLInputElement).value || 0) })} /></label>
   );
   const exportIt = () => {
@@ -43,7 +43,6 @@ export function Settings() {
         <div class="row"><T label="Awake" k="wake" /><T label="Start getting ready for bed" k="bedPrep" /></div>
         <div class="row"><T label="Lunch" k="lunchAt" /><T label="Dinner (usual)" k="dinnerAt" /></div>
         <div class="row"><N label="Off Duty before bed (min)" k="offDutyMin" /><N label="Wait after a meal before a workout (min)" k="mealGap" /></div>
-        <div class="row"><N label="Dishes (min)" k="dishesMin" /></div>
         {S().events.filter((e) => e.choices).map((e) => (
           <div class="row">
             <span style="font-size:14px">{e.title}, usually:</span>

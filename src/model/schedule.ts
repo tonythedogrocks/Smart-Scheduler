@@ -33,6 +33,18 @@ function learnedDinner(s: State, date: string): number | null {
   return m === null ? null : Math.min(1140, Math.max(1020, Math.round(m / 5) * 5));
 }
 
+/**
+ * How long a meal takes on a date: that day's own length if set, else the median of his last 14 timed ones before it
+ * (3 or more; under 5 min or over 90 is a mis-tap or a forgotten one), else the setting.
+ */
+export function mealLen(s: State, meal: 'lunch' | 'dinner', date: string): number {
+  const k = meal === 'lunch' ? 'lunchMin' as const : 'dinnerMin' as const, own = s.days[date]?.[k];
+  if (own !== undefined) return own;
+  const took = Object.entries(s.days).filter(([d]) => d < date).sort(([a], [b]) => b.localeCompare(a))
+    .map(([, r]) => r.ate?.[meal]).map((m) => (m?.end !== undefined ? m.end - m.at : 0)).filter((x) => x >= 5 && x <= 90).slice(0, 14).sort((a, b) => a - b);
+  return took.length < 3 ? s.settings[k] : Math.ceil(took[Math.floor(took.length / 2)] / 5) * 5;
+}
+
 /** Which week of the month a date falls in (1-4), and whether it is the last one. */
 function inWeeks(date: string, nth: number[]): boolean {
   const d = parseD(date), n = Math.ceil(d.getDate() / 7);
@@ -170,7 +182,8 @@ export function fixedBlocks(s: State, date: string): Block[] {
   // lunch at least 3 hours after breakfast: a late morning pushes it later (and stretches its window), unless it was set for this day
   const lunchPushed = day.lunchAt === undefined && morningEnd + 180 > st.lunchAt;
   const lunchWant = day.lunchAt ?? Math.max(st.lunchAt, morningEnd + 180);
-  const lunchEnd = place('lunch', lunchWant, day.lunchMin ?? st.lunchMin, lunchPushed ? Math.max(660, lunchWant) : Math.min(660, lunchWant), 870 - (day.lunchMin ?? st.lunchMin) + 30, dish, Math.round(morningEnd / 5) * 5); // lunch is over by 3 PM: that wins over the gap after breakfast
+  const lunchLen = mealLen(s, 'lunch', date);
+  const lunchEnd = place('lunch', lunchWant, lunchLen, lunchPushed ? Math.max(660, lunchWant) : Math.min(660, lunchWant), 870 - lunchLen + 30, dish, Math.round(morningEnd / 5) * 5); // lunch is over by 3 PM: that wins over the gap after breakfast
   // Cooking: a block right before dinner that turns into dinner when it's done.
   let dinnerWant = day.dinnerAt ?? learnedDinner(s, date) ?? st.dinnerAt;
   const fam = day.cook === 'family';
@@ -187,7 +200,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
     out.push({ key: 'f:cook', start: cs, end: ce, title: fam ? 'Cooking for the family' : 'Cooking dinner', sub: day.cookEnd ? `${Math.round(ce - cs)} min` : `about ${cookLen} min · dinner right after`, kind: 'routine', blocking: true });
     busy.push([cs, ce]);
   }
-  const dinnerEnd = place('dinner', dinnerWant, day.dinnerMin ?? st.dinnerMin, 1020, 1230, dish, Math.max(lunchEnd, morningEnd));
+  const dinnerEnd = place('dinner', dinnerWant, mealLen(s, 'dinner', date), 1020, 1230, dish, Math.max(lunchEnd, morningEnd));
   const dishBlock = (key: string, meal: 'lunch' | 'dinner', after: number, label: string): Block => {
     const r = day.dishes?.[meal];
     const a = r ? minsOf(r.start) : after, e = r?.end !== undefined ? Math.max(a + 1, minsOf(r.end)) : a + dishLen;
@@ -248,7 +261,7 @@ export function eatingNow(s: State, date: string, nowMin: number): 'lunch' | 'di
   const d = s.days[date];
   for (const meal of ['lunch', 'dinner'] as const) {
     const got = d?.ate?.[meal]; if (!got || got.end !== undefined || nowMin < got.at) continue;
-    const len = meal === 'lunch' ? d!.lunchMin ?? s.settings.lunchMin : d!.dinnerMin ?? s.settings.dinnerMin;
+    const len = Math.max(mealLen(s, meal, date), meal === 'lunch' ? s.settings.lunchMin : s.settings.dinnerMin);
     if (nowMin < got.at + 2 * len) return meal;
   }
   return null;

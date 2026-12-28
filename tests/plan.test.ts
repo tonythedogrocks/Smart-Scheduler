@@ -319,4 +319,20 @@ describe('living through a day', () => {
     expect(at().length).toBeGreaterThan(0);   // without it, work goes there
     expect(at([600, 700])).toEqual([]);
   });
+  it('meals are planned at the length they usually take, ignoring mis-taps', async () => {
+    const { mealLen } = await import('../src/model/schedule');
+    const go = (took: number[], own?: number) => {
+      const s = fresh(); s.days = own ? { [MON]: { lunchMin: own } } : {};
+      took.forEach((x, i) => { s.days[`2026-10-${10 + i}`] = { ate: { lunch: { at: 750, end: 750 + x } } }; });
+      return mealLen(s, 'lunch', MON);
+    };
+    const set = fresh().settings.lunchMin;
+    expect(go([12, 12])).toBe(set);               // too few to tell
+    expect(go([12, 14, 11, 1, 1, 1, 300])).toBe(15); // 1-minute taps and forgotten ones don't count
+    expect(go([44, 41, 43])).toBe(45);
+    expect(go([12, 14, 11], 60)).toBe(60);        // a length set for the day wins
+    const s = fresh(); s.days = {}; [44, 41, 43].forEach((x, i) => { s.days[`2026-10-${10 + i}`] = { ate: { lunch: { at: 750, end: 750 + x } } }; });
+    const b = layoutDay(s, forecast(s, on(MON, 480)), MON, on(MON, 480)).find((x) => x.block?.key === 'f:lunch')!;
+    expect(b.end - b.start).toBe(45);
+  });
 });

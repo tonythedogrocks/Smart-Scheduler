@@ -5,7 +5,7 @@ import { atMin, dateOf, minsOf, nowTs, uid } from './time';
 import { joinTouching, nextGap, planSig, GRACE } from './layout';
 import { describeUnits, nextLabels } from './tasks';
 import { factor } from './learn';
-import { fixedBlocks } from './schedule';
+import { fixedBlocks, mealLen } from './schedule';
 import { know, stamp } from './merge';
 
 /** What's on screen: the day being viewed (empty = today), the open item, or Settings. */
@@ -223,7 +223,7 @@ export const actions = {
       const date = today(), d = (s.days[date] ||= {});
       if (d.ate?.[meal] || (meal === 'dinner' && d.cook)) return false; // dinner after cooking follows the cooking
       const t = new Date(nowTs()), nm = Math.ceil((t.getHours() * 60 + t.getMinutes()) / 5) * 5;
-      const len = meal === 'lunch' ? d.lunchMin ?? s.settings.lunchMin : d.dinnerMin ?? s.settings.dinnerMin;
+      const len = mealLen(s, meal, date);
       const hi = meal === 'lunch' ? 870 : 1230;
       // look for room as if the meal weren't on the clock yet
       const tmp = structuredClone(s), td = tmp.days[date];

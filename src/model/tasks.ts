@@ -49,6 +49,8 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
     if (m.archived && !(past && m.archivedAt && date < m.archivedAt)) return false;
     if (m.kind !== 'habit' || m.inMorning || m.atBedtime) return false;
     if (m.notBefore && date < m.notBefore) return false;
+    // a stand-in is only due by itself when the task it stands in for isn't (the layout brings it in when that one doesn't fit)
+    if (m.insteadOf && habitsDue({ ...s, missions: s.missions.filter((x) => x.id === m.insteadOf && !x.insteadOf) }, date, last, past).length) return false;
     if (m.untilDone && s.missions.some((x) => x.id === m.untilDone && x.kind === 'work' && (x.unitsLeft ?? 0) <= 0)) return false; // stops once that's done
     if (m.days && !m.days.includes(weekday(date))) return false;
     if (m.everyDays && m.everyDays > 1) { const ld = last ? last.get(m.id) ?? null : lastDone(s, m.id, date); if (ld && diffDays(ld, date) < m.everyDays) return false; }

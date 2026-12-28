@@ -76,10 +76,11 @@ const clone = (p: PlanItem[]) => Object.assign(p.map((i) => ({ ...i })), { missi
 /**
  * A task that has to be one unbroken block can find the day cut up by shorter ones. Then its time is set first and the
  * rest is arranged around it: at the time that costs the other tasks least, and never one that ranks above it.
+ * If it still can't fit, a task that stands in for it (`insteadOf`) goes in.
  */
 function layoutWhole(s: State, fc: Forecast, date: string, now: number): PlanItem[] {
   let plan = layoutCore(s, fc, date, now);
-  if (date < fc.today || !s.missions.some((m) => m.whole && !m.archived)) return plan;
+  if (date < fc.today || !s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived)) return plan;
   if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return plan;
   if (s.updatedAt >= 0 && wholeOf !== s) { wholeOf = s; wholeMemo = new Map(); }
   const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
@@ -104,11 +105,16 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number): PlanIte
     }
     if (top) plan = top.items;
   }
+  // what still isn't on the plan (no room, or skipped): its short stand-in goes in, at its own rank
+  const has = (id: string) => plan.some((i) => i.missionId === id);
+  const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && !has(m.id) && !has(m.insteadOf)
+    && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
+  if (also.length) plan = layoutCore(s, fc, date, now, undefined, also);
   if (s.updatedAt >= 0) wholeMemo.set(k, clone(plan));
   return plan;
 }
 
-function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { id: string; at: number }): PlanItem[] {
+function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { id: string; at: number }, also: Mission[] = []): PlanItem[] {
   const flex = eventsOn(s, date).find((e) => e.leaveWindow);
   if (flex) return flexDay(s, fc, date, now, flex);
   const today = fc.today, isToday = date === today, tIdx = diffDays(today, date);
@@ -193,6 +199,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { 
 
   const sab = isRestDay(s, date);
   const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = dayNeeds(s, fc, date, run);
+  for (const m of also) needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: m.core ? R.core : R.floor });
 
   // ---- When: success odds for its kind of work at each time of day; one or two untested times a day to learn.
   const odds = successOdds(s, today);

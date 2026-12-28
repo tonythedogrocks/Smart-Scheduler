@@ -251,4 +251,22 @@ describe('living through a day', () => {
     const count = (xs: PlanItem[]) => xs.filter((x) => x.missionId?.startsWith('short')).length;
     expect(count(items)).toBe(count(layoutDay(plain, forecast(plain, now), d, now))); // nothing above it is dropped for it
   });
+  it('a short stand-in shows only on days the full task is not on the plan', () => {
+    const d = '2026-11-12', now = new Date(d + 'T07:00').getTime();
+    const mk = (busy: boolean, skipped: string[] = []) => {
+      const s = sample(); s.logs = []; s.days = skipped.length ? { [d]: { skipped } } : {};
+      s.missions = [
+        { id: 'full', objectiveId: '', title: 'Full', kind: 'habit', energy: 'mental', minutes: 120, minLevel: 1, whole: true, days: [4] },
+        { id: 'short', objectiveId: '', title: 'Short', kind: 'habit', energy: 'mental', minutes: 10, minLevel: 1, core: true, timeBox: true, insteadOf: 'full' },
+      ] as any;
+      s.events = busy ? [{ id: 'e', title: 'Out', kind: 'event', date: d, start: 600, end: 1200, travel: 0 }] as any : [];
+      return s;
+    };
+    const ids = (s: any, date = d) => layoutDay(s, forecast(s, now), date, now).filter((x) => x.missionId).map((x) => x.missionId);
+    expect(ids(mk(false))).toEqual(['full']);
+    expect(ids(mk(true))).toEqual(['short']);
+    expect(ids(mk(false, ['full']))).toEqual(['short']);
+    expect(ids(mk(false, ['full', 'short']))).toEqual([]);
+    expect(ids(mk(false), '2026-11-13')).toEqual(['short']); // a day the full task isn't due
+  });
 });

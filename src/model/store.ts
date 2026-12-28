@@ -60,6 +60,20 @@ export async function load() {
 
 const today = () => dateOf(nowTs());
 
+/** Minutes the app expects one go at a task to take (work: one step). */
+const expected = (s: State, id: string) => Math.round((s.missions.find((m) => m.id === id)?.minutes || 0) * factor(s, id));
+/**
+ * Finishing something can change how long the app expects it to take. If more of it can still come today, the rest of the
+ * day re-plans with the new length; the time won by finishing early (`won`) stays open. No change: nothing moves.
+ */
+function relearn(s: State, id: string, was: number, won?: [number, number]) {
+  const m = s.missions.find((x) => x.id === id), d = s.days[today()];
+  if (!m || !d?.plan || expected(s, id) === was) return;
+  if (!(m.kind === 'work' ? (m.unitsLeft ?? 0) > 0 : d.plan.items.some((x) => x.missionId === id))) return;
+  if (won && won[1] - won[0] >= 5) d.open = won;
+  delete d.plan;
+}
+
 export const actions = {
   start(missionId: string, units: number, plannedMin: number, step?: number, key?: string) {
     mutate((s) => {
@@ -127,6 +141,7 @@ export const actions = {
         }
         return;
       }
+      const was = expected(s, r.missionId), due = minsOf(r.startedAt) + r.plannedMin * factor(s, r.missionId);
       const log: Log = { id, missionId: r.missionId, date, start: r.startedAt, end, plannedMin: r.plannedMin, units: r.units, done: true, ...(r.step !== undefined ? { step: r.step } : {}) };
       s.logs.push(log);
       s.running = undefined;
@@ -138,6 +153,7 @@ export const actions = {
         m.unitsLeft = Math.max(0, (m.unitsLeft || 0) - r.units);
         if (m.unitsLeft === 0) m.doneAt = date;
       }
+      if (r.step === undefined && date === today()) relearn(s, r.missionId, was, [Math.floor(nm / 5) * 5, Math.ceil(due / 5) * 5]);
     });
     return id;
   },
@@ -145,13 +161,16 @@ export const actions = {
   doneEarlier(missionId: string, units: number, plannedMin: number, fromMin: number, toMin: number, step?: number, key?: string): string {
     const id = uid();
     mutate((s) => {
+      const was = expected(s, missionId);
       const date = today(), from = Math.max(0, fromMin); // just after midnight: not before the day began
       const start = atMin(nowTs(), from), end = atMin(nowTs(), Math.max(from + 1, toMin));
       s.logs.push({ id, missionId, date, start, end, plannedMin, units, done: true, ...(step !== undefined ? { step } : {}) });
       const pl = s.days[date]?.plan;
-      if (pl) { const i = pl.items.findIndex((x) => (key ? x.key === key : x.missionId === missionId)); if (i >= 0) pl.items.splice(i, 1); }
+      let won: [number, number] | undefined;
+      if (pl) { const i = pl.items.findIndex((x) => (key ? x.key === key : x.missionId === missionId)); if (i >= 0) { const [x] = pl.items.splice(i, 1); won = [x.start, x.end]; } }
       const m = s.missions.find((x) => x.id === missionId);
       if (m?.kind === 'work') { m.unitsLeft = Math.max(0, (m.unitsLeft || 0) - units); if (m.unitsLeft === 0) m.doneAt = date; }
+      if (step === undefined) relearn(s, missionId, was, won);
     });
     return id;
   },
@@ -159,8 +178,9 @@ export const actions = {
   editLog(id: string, fromMin: number, toMin: number) {
     mutate((s) => {
       const l = s.logs.find((x) => x.id === id); if (!l) return;
-      const day = l.start;
+      const day = l.start, was = expected(s, l.missionId);
       l.start = atMin(day, fromMin); l.end = atMin(day, Math.max(fromMin + 1, toMin));
+      if (l.step === undefined) relearn(s, l.missionId, was);
     });
   },
   cancelRun() { mutate((s) => { s.running = undefined; }); },

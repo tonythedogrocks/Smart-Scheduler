@@ -162,6 +162,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { 
 
   let slots = freeSlots(fixed, round5(nowMin));
   const carve = (a: number, len: number) => { slots = slots.flatMap(([x, y]) => (y <= a || x >= a + len ? [[x, y]] : [[x, a], [a + len, y]].filter(([p, q]) => q - p >= 5)) as [number, number][]); };
+  const open = isToday ? s.days[date]?.open : undefined;
+  if (open) carve(open[0], open[1] - open[0]);
   const used = new Map<string, number>(); // units/blocks already on the clock today, for naming the next ones
   if (run) {
     const m = byId.get(run.missionId);

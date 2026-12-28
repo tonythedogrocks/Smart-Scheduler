@@ -110,6 +110,7 @@ export interface DayRec {
   offDutyMin?: number;     // this day only: length of Off Duty (0 = none)
   sleepShift?: number;     // tonight's bedtime (and tomorrow's wake-up) moved this many minutes later
   sleepShiftFor?: string;  // what it was moved for
+  open?: [number, number]; // time won by finishing early: a re-plan today leaves it free (minutes from midnight)
   notBefore?: Record<string, number>; // this day only: a task can't start before this time (minutes from midnight)
   cookMin?: number;        // this day: how long cooking will take
   skipMeals?: ('lunch' | 'dinner')[]; // meals not happening this day

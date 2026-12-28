@@ -287,4 +287,36 @@ describe('living through a day', () => {
     expect(on(fri)).toEqual([fri, sat]);            // none yet: closer together rather than dropped
     expect(on(mon, [], [mon, wed, thu, sat])).toEqual([tue, fri]);
   });
+  it('finishing early re-plans only when the expected time changed, and leaves the time won open', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time'); const { planSig } = await import('../src/model/layout');
+    const go = (past: number) => {
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; s.missions = [m]; m.unitsLeft = 20; delete m.after; s.events = []; s.logs = [];
+      for (let k = 0; k < past; k++) s.logs.push({ id: 'p' + k, missionId: m.id, date: '2026-11-0' + (k + 1), start: new Date(`2026-11-0${k + 1}T10:00`).getTime(), end: new Date(`2026-11-0${k + 1}T10:00`).getTime() + 4 * m.minutes * 60000, plannedMin: 4 * m.minutes, units: 4, done: true });
+      const len = 4 * m.minutes; // the block he starts at 10:00
+      const b = (key: string, start: number) => ({ key, missionId: m.id, start, end: start + len, title: 'x', units: 4, baseMin: len, min: len });
+      s.days[MON] = { morningEnd: on(MON, 540) }; setNowOverride(new Date(on(MON, 600)).toISOString()); adopt(s);
+      actions.savePlan(planSig(S(), MON), [b('m:exam-steps:0', 600), b('m:exam-steps:1', 900)]);
+      actions.start(m.id, 4, len, undefined, 'm:exam-steps:0');
+      const end = 600 + Math.ceil(len / 2 / 5) * 5; setNowOverride(new Date(on(MON, end)).toISOString()); actions.finish(true);
+      const left = layoutDay(S(), forecast(S(), on(MON, end)), MON, on(MON, end)).filter((x) => x.missionId && !x.done);
+      setNowOverride(null);
+      return { left, end, due: 600 + len, kept: !!S().days[MON].plan };
+    };
+    const same = go(0); // too few times to have learned anything: everything stays where it is
+    expect(same.kept).toBe(true); expect(same.left.map((x) => x.start)).toEqual([900]);
+    const learned = go(4);
+    expect(learned.kept).toBe(false); expect(learned.left.length).toBeGreaterThan(0);
+    for (const x of learned.left) expect(x.start).toBeGreaterThanOrEqual(learned.due);
+    const x = learned.left[0]; expect(x.end - x.start).toBeLessThan(x.baseMin!); // planned with the new, shorter length
+  });
+  it('time won by finishing early stays free even when it is the only free time left', () => {
+    const at = (open?: [number, number]) => {
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; s.missions = [m]; m.unitsLeft = 20; delete m.after; s.logs = [];
+      s.events = [{ id: 'a', title: 'Out', kind: 'event', date: MON, start: 700, end: 1300, travel: 0 }] as any;
+      s.days[MON] = { morningEnd: on(MON, 540), ...(open ? { open } : {}) };
+      return layoutDay(s, forecast(s, on(MON, 600)), MON, on(MON, 600)).filter((x) => x.missionId && !x.done && x.start < 700);
+    };
+    expect(at().length).toBeGreaterThan(0);   // without it, work goes there
+    expect(at([600, 700])).toEqual([]);
+  });
 });

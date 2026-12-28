@@ -335,4 +335,17 @@ describe('living through a day', () => {
     const b = layoutDay(s, forecast(s, on(MON, 480)), MON, on(MON, 480)).find((x) => x.block?.key === 'f:lunch')!;
     expect(b.end - b.start).toBe(45);
   });
+  it('finishing a meal early re-plans the rest of the day, using the time it freed', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'); const { setNowOverride } = await import('../src/model/time'); const { planSig } = await import('../src/model/layout');
+    const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; s.missions = [m]; m.unitsLeft = 40; delete m.after; s.logs = []; s.events = [];
+    s.days = { [MON]: { morningEnd: on(MON, 540), ate: { lunch: { at: 750 } }, lunchMin: 60 } };
+    const at = (n: number) => { setNowOverride(new Date(on(MON, n)).toISOString()); return layoutDay(S(), forecast(S(), on(MON, n)), MON, on(MON, n)).filter((x) => x.missionId && !x.done); };
+    setNowOverride(new Date(on(MON, 751)).toISOString()); adopt(s);
+    const first = at(751)[0]; expect(first.start).toBeGreaterThanOrEqual(810);
+    actions.savePlan(planSig(S(), MON), at(751).map((x) => ({ key: x.key, missionId: x.missionId!, start: x.start, end: x.end, title: x.title, units: x.units, baseMin: x.baseMin, min: x.min })) as any);
+    expect(at(765)[0].start).toBe(first.start);   // still eating: nothing moves
+    actions.doneEating('lunch');
+    expect(at(765)[0].start).toBeLessThan(810);   // done: the rest starts sooner
+    setNowOverride(null);
+  });
 });

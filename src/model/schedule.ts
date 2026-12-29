@@ -128,8 +128,18 @@ export function bedPrepFor(s: State, date: string): number {
 /** When he's back home from the day's last outing (0 if he isn't out). */
 const homeAt = (s: State, date: string) => Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
 
-/** Planned nights: how long the bedtime routine takes that evening. */
-const routineMin = (s: State, date: string) => (s.settings.nights?.routine ?? s.settings.bedPrepMin ?? 50) + bedtimeExtras(s, date);
+/** The bedtime routine's set length that evening: the base plus its extras. */
+export const routineSet = (s: State, date: string) => (s.settings.nights?.routine ?? s.settings.bedPrepMin ?? 50) + bedtimeExtras(s, date);
+/**
+ * How long the bedtime routine takes that evening. Extras differ by night, so what's learned is a share of the set length:
+ * the median of the last 14 timed ones before it (3 or more; one far off is a mis-tap or a forgotten one).
+ */
+export function routineMin(s: State, date: string): number {
+  const set = routineSet(s, date);
+  const took = Object.entries(s.days).filter(([d, r]) => d < date && r.bedtime?.end !== undefined && r.bedtime.of > 0).sort(([a], [b]) => b.localeCompare(a))
+    .map(([, r]) => [(r.bedtime!.end! - r.bedtime!.start) / 60000, r.bedtime!.of]).filter(([m, of]) => m >= 3 && m >= of / 4 && m <= of * 4).slice(0, 14).map(([m, of]) => m / of).sort((a, b) => a - b);
+  return took.length < 3 ? set : Math.max(5, Math.ceil(Math.round(set * took[Math.floor(took.length / 2)]) / 5) * 5);
+}
 
 /** Something that takes him out of the house. */
 export const isTrip = (m?: Mission) => !!m && (!!m.travel || !!m.outdoor);
@@ -146,8 +156,9 @@ const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && 
 export function fixedBlocks(s: State, date: string, home?: number): Block[] {
   const out = dayBlocks(s, date, home), last = nightBefore(s, date);
   // last night went past midnight: what was left of it then opens this day
-  if (last && last.inBed > 1440) for (const b of dayBlocks(s, addDays(date, -1)))
-    if (/^f:(off2*|bed|sleep)$/.test(b.key) && b.end > 1440) out.push({ ...b, key: `f:y:${b.key.slice(2)}`, start: Math.max(0, b.start - 1440), end: b.end - 1440, kind: b.kind === 'sleep' ? 'sleep' : 'routine' });
+  const late = !!last && last.inBed > 1440;
+  if (last && (late || s.days[addDays(date, -1)]?.bedtime)) for (const b of dayBlocks(s, addDays(date, -1)))
+    if ((late ? /^f:(off2*|bed|sleep)$/ : /^f:bed$/).test(b.key) && b.end > 1440) out.push({ ...b, key: `f:y:${b.key.slice(2)}`, start: Math.max(0, b.start - 1440), end: b.end - 1440, kind: b.kind === 'sleep' ? 'sleep' : 'routine' });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
@@ -290,7 +301,9 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
     const back = Math.max(0, ...out.filter((b) => b.kind === 'event' || b.kind === 'travel').map((b) => b.end));
     const fed = Math.max(dinnerEnd > 0 ? dinnerEnd : Math.max(lunchEnd, morningEnd, back), ...out.filter((b) => b.key.startsWith('f:dishes')).map((b) => b.end));
     const at = (from: number, len: number) => { let t = from; for (let b; (b = busy.find(([x, y]) => overlaps(t, t + len, x, y))); ) t = b[1]; return t; };
-    const len = routineMin(s, date), r = at(Math.max(fed, back, home), len);
+    const timed = day.bedtime, on = (t: number) => minsOf(t) + (dateOf(t) > date ? 1440 : 0); // (it can run past midnight)
+    const plan = routineMin(s, date), r = timed ? on(timed.start) : at(Math.max(fed, back, home), plan);
+    const len = timed?.end !== undefined ? Math.max(1, on(timed.end) - r) : plan;
     out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
     inBed = Math.max(prep, r + len);
     // Off Duty keeps its length: it starts earlier by what the routine and dinner (cooking and dishes too) take out of it

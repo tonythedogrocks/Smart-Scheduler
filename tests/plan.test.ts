@@ -415,6 +415,20 @@ describe('living through a day', () => {
       expect(own.total).toBe(120); expect(own.off.length).toBe(1); expect(own.off[0].end).toBe(own.bed); expect(own.din.start).toBeLessThan(set.din.start); expect(own.din.start - own.lunch.end).toBeGreaterThanOrEqual(180);
       const fam = look({ cook: 'family' }); expect(fam.din.start).toBe(set.din.start); expect(fam.total).toBe(120); // the family's time stays
     });
+    it('the bedtime routine can be timed, and its real length is learned as a share of the set one', () => {
+      const s = go([[13, 440, 780]], { routine: 20 }); s.missions.push({ id: 'x', objectiveId: '', title: 'extra (some nights)', kind: 'habit', energy: 'none', minutes: 20, minLevel: 1, atBedtime: true, notFloor: true, notBefore: D(12), everyDays: 100 } as any);
+      const bed = (d: string) => fixedBlocks(s, d).find((x) => x.key === 'f:bed')!, len = (d: string) => bed(d).end - bed(d).start;
+      expect([len(D(11)), len(D(12))]).toEqual([20, 40]);
+      const time = (d: number, from: number, took: number, of: number) => { s.days[D(d)] = { ...(s.days[D(d)] || {}), bedtime: { start: on(D(d), from), end: on(D(d), from) + took * 60000, of } }; };
+      time(7, 1200, 30, 20); time(8, 1200, 60, 40); expect(len(D(12))).toBe(40); // two aren't enough
+      time(9, 1200, 1, 20); expect(len(D(12))).toBe(40); // a mis-tap doesn't count
+      time(10, 1200, 31, 20); expect([len(D(11)), len(D(12))]).toEqual([30, 60]);
+      // timed that evening: it sits where it really was, past midnight too
+      s.days[D(12)] = { bedtime: { start: on(D(12), 1220), of: 40 } }; expect(bed(D(12)).start).toBe(1220); expect(len(D(12))).toBe(60);
+      time(12, 1220, 35, 40); expect([bed(D(12)).start, bed(D(12)).end]).toEqual([1220, 1255]);
+      time(12, 1430, 35, 40); expect([bed(D(12)).start, bed(D(12)).end]).toEqual([1430, 1465]);
+      expect(fixedBlocks(s, D(13)).find((x) => x.key === 'f:y:bed')).toMatchObject({ start: 0, end: 25 });
+    });
     it('a task away from home goes before the routine, or the routine waits for him', () => {
       const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 20, guarantee: [{ from: D(1), min: 420 }] };
       const run = (ev: any) => { const s = go(ev, { routine: 15, workoutGap: 60 }); s.missions = [m] as any; const now = on(D(12), 400), l = layoutDay(s, forecast(s, now), D(12), now); return { w: l.find((x) => x.missionId === 'w')!, bed: l.find((x) => x.key === 'f:bed')!, sleep: l.find((x) => x.key === 'f:sleep')! }; };

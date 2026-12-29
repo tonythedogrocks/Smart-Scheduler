@@ -194,6 +194,11 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     const b = fixed.find((x) => x.key === (meal === 'lunch' ? 'f:dishes1' : 'f:dishes2'));
     if (b && b.end < round5(nowMin) && nowMin < b.start + 60) b.end = round5(nowMin);
   }
+  // the bedtime routine is running past its time (last night's too, after midnight)
+  if (isToday) for (const [key, d] of [['f:bed', date], ['f:y:bed', addDays(date, -1)]]) {
+    const r = s.days[d]?.bedtime, b = fixed.find((x) => x.key === key); if (!r || r.end !== undefined || !b || now - r.start > 3 * 3600000) continue;
+    if (b.end <= nowMin) { b.end = Math.floor(nowMin / 5) * 5 + 5; for (const o of fixed) if (o.kind === 'offduty' && o.start >= b.start && o.start < b.end) o.start = Math.min(o.end, b.end); }
+  }
   const eating = isToday ? eatingNow(s, date, nowMin) : null;
   if (eating) { const mb = fixed.find((b) => b.kind === 'meal' && b.meal === eating); if (mb && mb.end < round5(nowMin)) { mb.end = round5(nowMin); for (const o of fixed) if (o.kind === 'offduty' && o.start >= mb.start && o.start < mb.end) o.start = Math.min(o.end, mb.end); } }
   const byId = new Map(s.missions.map((m) => [m.id, m]));

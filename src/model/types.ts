@@ -119,6 +119,7 @@ export interface DayRec {
   rest?: boolean;          // this date is (true) or isn't (false) the rest day, overriding the usual one
   dishDuty?: boolean;      // dishes after lunch and dinner on this date, even if it's not a usual dish day
   dishes?: Partial<Record<'lunch' | 'dinner', { start: number; end?: number }>>; // dishes he timed (timestamps)
+  bedtime?: { start: number; end?: number; of: number }; // the bedtime routine he timed (timestamps), and its set length that night with extras
   ate?: Partial<Record<'lunch' | 'dinner', { at: number; big?: boolean; end?: number }>>; // confirmed meals: start (minutes from midnight), whether it was large, and end: when he tapped done eating
   skipped?: string[];      // tasks he skipped for the day: off the plan until tomorrow
   misses?: { m: string; at: number; skip?: boolean }[]; // planned blocks that passed unstarted, or that he skipped

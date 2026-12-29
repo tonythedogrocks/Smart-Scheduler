@@ -476,7 +476,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     }
     pre.set(m.id, k);
   }
-  joinTouching(items);
+  joinTouching(items, (id) => byId.get(id)?.kind === 'work'); // pieces of the same work join across empty time under 20 min
   rename(pre);
   const out = finish(items, isToday, nowMin);
   (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];
@@ -535,12 +535,12 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
 }
 
 /** Pieces of the same task that ended up back to back are one block (nothing else in between). */
-export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[]) {
+export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[], work?: (id: string) => boolean) {
   const open = (x: (typeof items)[number]) => !!x.missionId && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
   for (const a of [...items].sort((x, y) => x.start - y.start)) {
     if (!items.includes(a) || !open(a)) continue;
     let reach = a.end; // where its last piece really ended: joining closes the small gaps, so the joined block ends sooner
-    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= reach && y.start - reach < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > reach));
+    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= reach && y.start - reach < (a.units && y.units && a.key.startsWith('m:') && work?.(a.missionId!) ? 20 : 5) && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > reach));
     for (let b = next(); b; b = next()) {
       reach = b.end; a.end += b.end - b.start; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
       if (b.must && (!a.must || b.must === 'final')) a.must = b.must;

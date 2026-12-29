@@ -442,6 +442,39 @@ describe('living through a day', () => {
       expect(rest.length, kind).toBe(1); expect(rest[0].start).toBeLessThanOrEqual(725); expect(h.start).toBeGreaterThanOrEqual(rest[0].end);
     }
   });
+  it('pausing, or a re-plan while the timer runs, keeps the rest of the same work in one block', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'), { setNowOverride } = await import('../src/model/time');
+    const b = (key: string, id: string, start: number, units: number) => ({ key, missionId: id, start, end: start + units * 20, title: id, units, baseMin: units * 20, min: units * 20 });
+    const setUp = (other = false) => {
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 20; m.unitsLeft = 9; m.unitsTotal = 9; m.labels = Array.from({ length: 9 }, (_, i) => `Step ${i + 1}`); delete m.after; s.logs = []; s.events = [];
+      s.days = { [MON]: { morningEnd: on(MON, 540), skipMeals: ['lunch', 'dinner'] } }; setNowOverride(new Date(on(MON, 600)).toISOString()); adopt(s);
+      actions.savePlan(planSig(S(), MON), [b('m:exam-steps:0', 'exam-steps', 600, 6), ...(other ? [b('m:small:0', 'small', 725, 1)] : []), b('m:exam-steps:1', 'exam-steps', other ? 750 : 740, 2)] as any);
+    };
+    const left = () => S().days[MON].plan!.items.filter((x) => x.missionId === 'exam-steps');
+    setUp(); actions.start('exam-steps', 6, 120, undefined, 'm:exam-steps:0');
+    expect(S().running!.units).toBe(8); expect(left()).toHaveLength(0); // the timer covers the rest too
+    actions.tick(1); setNowOverride(new Date(on(MON, 610)).toISOString()); actions.finish(false);
+    expect(left()).toHaveLength(1); expect(left()[0]).toMatchObject({ start: 610, end: 750, units: 7 });
+    // the rest still in the plan when he pauses: it comes straight after what's left
+    setUp(); actions.start('exam-steps', 6, 120, undefined, 'm:exam-steps:0'); { const s = structuredClone(S()); s.running!.units = 6; s.running!.plannedMin = 120; s.days[MON].plan!.items = [b('m:exam-steps:1', 'exam-steps', 740, 2)] as any; adopt(s); }
+    actions.tick(2); setNowOverride(new Date(on(MON, 610)).toISOString()); actions.finish(false);
+    expect(left()).toHaveLength(1); expect(left()[0]).toMatchObject({ start: 610, end: 730, units: 6 });
+    // something else in between stays in between
+    setUp(true); actions.start('exam-steps', 6, 120, undefined, 'm:exam-steps:0'); expect(S().running!.units).toBe(6); expect(left()).toHaveLength(1);
+    actions.cancelRun(); setNowOverride(null);
+  });
+  it('pausing with more left than fits in one piece keeps it on the day', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'), { setNowOverride } = await import('../src/model/time');
+    const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 30; m.unitsLeft = 20; m.unitsTotal = 20; m.labels = Array.from({ length: 20 }, (_, i) => `Step ${i + 1}`); delete m.after; s.logs = [];
+    s.objectives.find((o) => o.id === m.objectiveId)!.due = addDays(MON, 1);
+    s.events = [{ id: 'e', title: 'Out', kind: 'event', date: MON, start: 780, end: 900, travel: 0 }] as any; s.days = { [MON]: { morningEnd: on(MON, 540), skipMeals: ['lunch', 'dinner'] } };
+    setNowOverride(new Date(on(MON, 600)).toISOString()); adopt(s);
+    actions.savePlan(planSig(S(), MON), [{ key: 'm:exam-steps:0', missionId: m.id, start: 600, end: 780, title: 'x', units: 16, baseMin: 480, min: 480 }] as any);
+    actions.start(m.id, 16, 480, undefined, 'm:exam-steps:0'); { const c = structuredClone(S()); c.days[MON].plan = { sig: planSig(c, MON), items: [] }; adopt(c); }
+    actions.tick(1); setNowOverride(new Date(on(MON, 660)).toISOString()); actions.finish(false);
+    expect(plan(S(), MON, on(MON, 660)).some((x) => x.missionId === m.id && !x.done && x.start < 780)).toBe(true);
+    setNowOverride(null);
+  });
   it('three or more pieces in a row join into one block, however many small gaps they close', () => {
     const items = [780, 915, 1050, 1185].map((start, i) => ({ key: `m:${i}`, missionId: 'm', start, end: start + 132, units: 6, min: 132 }));
     joinTouching(items);

@@ -74,6 +74,24 @@ function relearn(s: State, id: string, was: number, won?: [number, number]) {
   delete d.plan;
 }
 
+/** The next piece of the same work in the plan, when only empty time (up to an hour and a half) lies between `end` and it. */
+function nextPiece(s: State, date: string, items: PlanSnap[], id: string, end: number): PlanSnap | undefined {
+  const o = items.filter((x) => x.missionId === id && x.step === undefined && x.start >= end - 5).sort((a, b) => a.start - b.start)[0];
+  if (!o || o.start - end > 90 || s.missions.find((m) => m.id === id)?.kind !== 'work') return undefined;
+  const between = (a: number, b: number) => a < o.start && b > end;
+  return items.some((x) => x !== o && between(x.start, x.end)) || fixedBlocks(s, date).some((b) => b.blocking && between(b.start, b.end)) ? undefined : o;
+}
+/** The running block takes in the rest of the same work planned right after it, so it's one block. */
+function takeIn(s: State) {
+  const r = s.running, date = today(), pl = s.days[date]?.plan;
+  if (!r || !pl || r.step !== undefined || dateOf(r.startedAt) !== date) return;
+  for (;;) {
+    const o = nextPiece(s, date, pl.items, r.missionId, minsOf(r.startedAt) + r.plannedMin * factor(s, r.missionId));
+    if (!o) return;
+    r.units += o.units || 0; r.plannedMin += o.baseMin || 0; pl.items.splice(pl.items.indexOf(o), 1);
+  }
+}
+
 export const actions = {
   start(missionId: string, units: number, plannedMin: number, step?: number, key?: string) {
     mutate((s) => {
@@ -87,6 +105,7 @@ export const actions = {
         const a = minsOf(s.running.startedAt), b = a + plannedMin * factor(s, missionId);
         if (step === undefined && pl.items.some((x) => x.start < b && a < x.end)) delete s.days[today()].plan;
       }
+      takeIn(s);
     });
   },
   /** Tick off steps of the running block in order (count = how many units are done so far). */
@@ -119,7 +138,12 @@ export const actions = {
         if (pl && m0 && restMin >= 5 && restUnits > 0) {
           let start = Math.floor(nm / 5) * 5;
           // it would run into something fixed (a meal, leaving): it waits for the next free time instead
-          if (fixedBlocks(s, date).some((b) => b.blocking && b.start < start + restMin && start < b.end)) { const g = nextGap(s, date, start, restMin); if (g === null) return; start = g; }
+          if (fixedBlocks(s, date).some((b) => b.blocking && b.start < start + restMin && start < b.end)) {
+            const g = nextGap(s, date, start, restMin);
+            // no room for it in one piece, or several steps would wait past time some of them fit in: the rest of the day re-plans
+            if (g === null || (restUnits > 1 && g > start)) { delete s.days[date].plan; return; }
+            start = g;
+          }
           const named = m0.kind === 'work' && m0.labels?.length ? describeUnits(nextLabels(m0, restUnits)) : '';
           pl.items.push({ key: `m:${m0.id}:p${end % 100000}`, missionId: m0.id, start, end: start + restMin, title: m0.title, sub: `${named ? named + ' · ' : ''}${restMin} min left`, detail: m0.note, units: restUnits, baseMin: m0.kind === 'work' ? restUnits * m0.minutes : r.plannedMin, min: restMin, ...(r.step !== undefined ? { step: r.step } : {}) });
           const added = pl.items.find((x) => x.key === `m:${m0.id}:p${end % 100000}`)!;
@@ -134,7 +158,12 @@ export const actions = {
           for (const h of hit) pl.items.splice(pl.items.indexOf(h), 1);
           for (const h of hit.sort((x, y) => x.start - y.start)) {
             const len = h.end - h.start, g = nextGap(s, date, added.end, len);
-            if (g !== null) pl.items.push({ ...h, start: g, end: g + len });
+            if (g === null) { delete s.days[date].plan; return; } // it doesn't silently drop out of the day
+            pl.items.push({ ...h, start: g, end: g + len });
+          }
+          // the rest of the same work comes straight after it when nothing is in between: one block
+          for (let end = added.end, o = nextPiece(s, date, pl.items.filter((x) => x !== added), m0.id, end); o; o = nextPiece(s, date, pl.items.filter((x) => x !== added && x.start >= end), m0.id, end)) {
+            const len = o.end - o.start; o.start = end; o.end = end += len;
           }
           joinTouching(pl.items);
           pl.items.sort((a, b) => a.start - b.start);
@@ -215,7 +244,7 @@ export const actions = {
   },
   /** Fix today's plan once the day has started (or after a change rebuilt it). */
   savePlan(sig: string, items: PlanSnap[], extra?: { sleepShift: number; sleepShiftFor?: string }) {
-    mutate((s) => { const d = (s.days[today()] ||= {}); if (extra) Object.assign(d, extra); d.plan = { sig, items, know: know(s) }; });
+    mutate((s) => { const d = (s.days[today()] ||= {}); if (extra) Object.assign(d, extra); d.plan = { sig, items, know: know(s) }; takeIn(s); });
   },
   /** A meal not eaten 5 minutes past its time moves to the next free stretch, without reshuffling the rest of the day. */
   mealLate(meal: 'lunch' | 'dinner') {

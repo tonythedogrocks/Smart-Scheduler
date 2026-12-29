@@ -123,7 +123,21 @@ export interface DayRec {
   plan?: { sig: string; items: PlanSnap[]; know?: number }; // today's plan once the day has started: kept until something real changes or a block is missed
 }
 
+/** How nights are planned: from the alarm back, as late as the days around them allow (minutes, all of them). */
+export interface Nights {
+  from: string;            // first morning planned this way
+  need: number;            // sleep itself
+  awake: number;           // time awake overnight
+  fall: number;            // lights out to asleep
+  settle: number;          // in bed to lights out
+  cap: number;             // latest alarm (minutes from midnight)
+  earlier: number;         // most the alarm moves earlier from one day to the next
+  later: number;           // most it moves later
+  workoutGap: number;      // a workout ends at least this long before getting in bed
+}
+
 export interface Settings {
+  nights?: Nights;          // when set, it replaces wake, bedPrep and sleepMin
   wake: number; morningMin: number; bedPrep: number; offDutyMin: number;
   bedPrepMin?: number;      // getting ready for bed, before lights out (default 50)
   sleepMin?: number;        // time in bed (default 8 h)

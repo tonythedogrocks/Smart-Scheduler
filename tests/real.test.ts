@@ -40,6 +40,8 @@ export function problems(s: State, now: number): string[] {
       if (b.start < a.end && !(a.block?.evtId && a.block.evtId === b.block?.evtId) && !choreInOff(a, b) && !choreInOff(b, a)) out.push(`${date}: "${a.title}" ${hm(a.start)}–${hm(a.end)} overlaps "${b.title}" ${hm(b.start)}–${hm(b.end)}`);
     }
     // sleep is the length set in Settings
+    const c = s.settings.nights, bed = items.find((i) => i.key === 'f:sleep');
+    if (c && bed && bed.end - bed.start < c.need + c.awake + c.fall + c.settle) out.push(`${date}: only ${(bed.end - bed.start) / 60} h in bed`);
     const sleep = items.find((i) => i.title === 'Asleep');
     const want = s.settings.sleepMin ?? 480;
     if (sleep && sleep.end - sleep.start !== want) out.push(`${date}: sleep is ${(sleep.end - sleep.start) / 60} h, Settings say ${want / 60} h`);

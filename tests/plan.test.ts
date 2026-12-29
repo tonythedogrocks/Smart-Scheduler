@@ -348,4 +348,43 @@ describe('living through a day', () => {
     expect(at(765)[0].start).toBeLessThan(810);   // done: the rest starts sooner
     setNowOverride(null);
   });
+  describe('planned nights', () => {
+    const D = (n: number) => `2026-11-${String(n).padStart(2, '0')}`;
+    const go = (ev: [number, number, number][], extra: any = {}) => {
+      const s = fresh(); s.days = {}; s.logs = []; s.missions = []; s.settings = { ...s.settings, morningMin: 60, bedPrepMin: 45, nights: { from: D(3), need: 490, awake: 20, fall: 10, settle: 20, cap: 600, earlier: 60, later: 120, workoutGap: 240, ...extra } };
+      s.events = ev.map(([d, a, b]) => ({ id: `${d}-${a}`, title: 'Out', kind: 'event', date: D(d), start: a, end: b, travel: 20 })) as any;
+      return s;
+    };
+    const up = (s: any, a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => wakeFor(s, D(a + i)));
+    it('free days: the latest alarm, in bed 9 hours before', () => {
+      const s = go([]); expect(wakeFor(s, D(12))).toBe(600);
+      const b = fixedBlocks(s, D(12));
+      expect(b.find((x) => x.key === 'f:sleep')).toMatchObject({ start: 1500, end: 2040, title: 'In bed', sub: 'Alarm 10:00' });
+      expect(b.find((x) => x.key === 'f:bed')).toMatchObject({ start: 1455, end: 1500 });
+      expect(b.filter((x) => x.key.startsWith('f:y:')).map((x) => [x.start, x.end])).toEqual([[0, 15], [15, 60], [60, 600]]); // last night, past midnight
+    });
+    it('eases an hour a day toward an early start, and up to two hours a day after it', () => {
+      expect(up(go([[14, 420, 780]]), 9, 17)).toEqual([600, 580, 520, 460, 400, 340, 460, 580, 600]);
+    });
+    it('home late: sleeps in when the day allows it, else makes the lost sleep up over 4 nights', () => {
+      const free = go([[12, 1200, 1430]]); // home 12:10 AM + 45 min routine: in time for the usual night
+      expect(wakeFor(free, D(13))).toBe(600);
+      const s = go([[12, 1200, 1430], [13, 540, 600]]); // up by 7:40 the next day
+      const n = fixedBlocks(s, D(12)).find((x) => x.key === 'f:sleep')!;
+      expect([n.start, n.end]).toEqual([1495, 1440 + 460]); // 6 h 45 in bed: 2 h 15 short
+      const len = (d: number) => { const x = fixedBlocks(s, D(d)).find((y) => y.key === 'f:sleep')!; return x.end - x.start; };
+      expect([13, 14, 15, 16, 17].map(len)).toEqual([575, 575, 575, 575, 540]);
+    });
+    it('the first planned night starts from the usual wake-up, and days before it are untouched', () => {
+      const s = go([], { from: D(12) }); expect(wakeFor(s, D(11))).toBe(s.settings.wake); expect(wakeFor(s, D(12))).toBe(Math.min(600, s.settings.wake + 120));
+    });
+    it('workouts end 4 hours before getting in bed', () => {
+      const s = go([[13, 420, 780]]); const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 0, guarantee: [{ from: D(1), min: 420 }] };
+      s.missions = [m] as any; const now = on(D(12), 400);
+      const w = layoutDay(s, forecast(s, now), D(12), now).find((x) => x.missionId === 'w');
+      const bed = fixedBlocks(s, D(12)).find((x) => x.key === 'f:sleep')!.start;
+      expect(bed).toBe(1240); if (w) expect(w.end).toBeLessThanOrEqual(bed - 240);
+      expect(w).toBeTruthy();
+    });
+  });
 });

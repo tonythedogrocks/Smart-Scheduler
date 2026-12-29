@@ -1,6 +1,6 @@
 import type { State, Mission, Evt } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekStart } from './time';
-import { eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, sunTimes, wakeFor, type Block } from './schedule';
+import { bedPrepFor, eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, nightBefore, sunTimes, wakeFor, type Block } from './schedule';
 import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successOdds } from './learn';
 import { choreComesUp, choreDue } from './chores';
 import type { Forecast, Must, Need } from './forecast';
@@ -38,7 +38,7 @@ const APP_BUILD = typeof __BUILD__ === 'number' ? __BUILD__ : 0;
 export function planSig(s: State, date: string): string {
   const { plan, t, ft, misses, ...d } = s.days[date] || {};
   const ms = JSON.stringify(s.missions.filter((m) => !m.archived).map(({ unitsLeft, doneAt, t: _t, ...rest }) => rest));
-  return String(hash(JSON.stringify([d, eventsOn(s, date).map((e) => [e.id, e.start, e.end, e.travel, e.travelBack]), realMisses(s, date).length, s.settingsT || 0, ms, APP_BUILD])));
+  return String(hash(JSON.stringify([d, eventsOn(s, date).map((e) => [e.id, e.start, e.end, e.travel, e.travelBack]), realMisses(s, date).length, s.settingsT || 0, ms, APP_BUILD, ...(s.settings.nights ? [wakeFor(s, date), bedPrepFor(s, date)] : [])])));
 }
 
 /** Lay a day out on the clock: fixed blocks, then the day's needs in ranking order into their best times. */
@@ -53,7 +53,7 @@ export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string
 export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
   const base = layoutWhole(s, fc, date, now) as DayPlan;
   const missing = (base as any).missing as string[] | undefined;
-  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today) return base;
+  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today || s.settings.nights) return base; // (planned nights are already as late as they can be)
   if (date === fc.today && (s.running || s.days[date]?.plan?.sig === planSig(s, date))) return base;
   const ws = weekStart(date);
   let used = 0; for (let d = ws; weekStart(d) === ws; d = addDays(d, 1)) if (d !== date && s.days[d]?.sleepShift) used++;
@@ -233,7 +233,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { 
     const forbid: [number, number][] = waits ? fixed.filter((b) => b.kind === 'meal').map((b) => [b.start, b.end + (b.big ? bigGap : gapM)] as [number, number]) : [];
     if (waits && mb0) forbid.push([mb0.start, mb0.end + gapM]); // breakfast is the last part of the morning routine
     if (waits) for (const e of eventsOn(s, date)) if (e.eating) forbid.push([e.start, e.end + gapM]);
-    let lo = 0, hi = 1e9;
+    const night = m.workout ? nightBefore(s, addDays(date, 1)) : null; // a hard workout is over well before bed (the trip home may come after)
+    let lo = 0, hi = night ? night.inBed - s.settings.nights!.workoutGap + (m.travel || 0) : 1e9;
     if (m.daylight && sun) { lo = Math.ceil(sun[0] / 5) * 5; hi = Math.floor(sun[1]); }
     if (m.window) { lo = Math.max(lo, m.window[0]); hi = Math.min(hi, m.window[1]); }
     lo = Math.max(lo, s.days[date]?.notBefore?.[m.id] ?? 0); // this day only: not before a set time

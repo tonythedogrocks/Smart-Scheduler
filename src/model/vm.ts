@@ -43,7 +43,7 @@ export function dayView(s: State, now: number, date?: string): DayVM {
   const fc = forecast(s, now), today = fc.today;
   const d = date && date >= today && date <= addDays(today, AHEAD) ? date : today;
   const items = layoutDay(s, fc, d, now);
-  return { date: d, today, isToday: d === today, items, fc, panels: items.map((it) => panelOf(s, it, d, d === today)) };
+  return { date: d, today, isToday: d === today, items, fc, panels: items.filter((it) => !it.key.startsWith('f:y:') || (d === today && !it.past)).map((it) => panelOf(s, it, d, d === today)) };
 }
 
 /** What comes after the current item today. */

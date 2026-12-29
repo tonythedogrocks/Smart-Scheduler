@@ -40,7 +40,7 @@ export function Settings() {
       </div>
       <div class="card narrow">
         <h2>THE DAY</h2>
-        <div class="row"><T label="Awake" k="wake" /><T label="Start getting ready for bed" k="bedPrep" /></div>
+        {!st.nights && <div class="row"><T label="Awake" k="wake" /><T label="Start getting ready for bed" k="bedPrep" /></div>}
         <div class="row"><T label="Lunch" k="lunchAt" /><T label="Dinner (usual)" k="dinnerAt" /></div>
         <div class="row"><N label="Off Duty before bed (min)" k="offDutyMin" /><N label="Wait after a meal before a workout (min)" k="mealGap" /></div>
         {S().events.filter((e) => e.choices).map((e) => (

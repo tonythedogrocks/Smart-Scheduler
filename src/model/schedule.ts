@@ -63,17 +63,59 @@ export function eventsOn(s: State, date: string): Evt[] {
     .sort((a, b) => a.start - b.start);
 }
 
-/** Wake time: 8:00, or earlier when the first commitment needs it. */
-export function wakeFor(s: State, date: string): number {
-  // the first time he has to leave after 4 AM (an overnight event carried over from yesterday isn't an early start)
+/** The latest he can get up on a date and still leave on time (no limit when he isn't going out). */
+function latestUp(s: State, date: string): number {
+  // (an overnight event carried over from yesterday isn't an early start: only leaving after 4 AM counts)
   const leave = Math.min(...eventsOn(s, date).map((e) => e.start - e.travel).filter((x) => x >= 240));
+  return leave - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0);
+}
+
+/** The night that ends on a date: the alarm that morning, and when to get in bed (minutes from the evening's own midnight). */
+export interface Night { alarm: number; inBed: number }
+let nightMemo = new WeakMap<State, { at: number; up: Map<string, number>; nights: Map<string, Night> }>();
+/**
+ * Nights planned with `settings.nights`: the alarm is as late as the day allows, eased toward early days before and after
+ * them. Getting home late moves the alarm later when the day allows it; sleep still lost is made up over the next 4 nights
+ * (15 minutes a night for each hour).
+ */
+export function nightBefore(s: State, date: string): Night | null {
+  const c = s.settings.nights; if (!c || date < c.from) return null;
+  let memo = nightMemo.get(s);
+  if (!memo || memo.at !== s.updatedAt) nightMemo.set(s, (memo = { at: s.updatedAt, up: new Map(), nights: new Map() }));
+  const hit = memo.nights.get(date); if (hit) return hit;
+  const up = (d: string) => { let v = memo!.up.get(d); if (v === undefined) memo!.up.set(d, (v = Math.min(c.cap, latestUp(s, d)))); return v; };
+  const days: string[] = []; for (let i = -14; i <= 14; i++) { const d = addDays(date, i); if (d >= c.from) days.push(d); }
+  const alarms = days.map(up);
+  for (let i = days.length - 2; i >= 0; i--) alarms[i] = Math.min(alarms[i], alarms[i + 1] + c.earlier);
+  const around = c.need + c.awake + c.fall + c.settle, lost: number[] = [];
+  let prev = days[0] === c.from ? usualWake(s, addDays(c.from, -1)) : alarms[0], out: Night = { alarm: 0, inBed: 0 };
+  for (let i = 0; days[i] <= date; i++) {
+    const eve = addDays(days[i], -1), home = homeAt(s, eve);
+    const more = Math.round(lost.slice(-4).reduce((x, y) => x + y / 4, 0) / 5) * 5; // 15 min a night for each hour
+    const first = home ? home - 1440 + bedtimeExtras(s, eve) + (s.settings.bedPrepMin ?? 50) : -Infinity;
+    let alarm = Math.min(alarms[i], prev + c.later);
+    if (first > alarm - around - more) alarm = Math.max(alarm, Math.min(up(days[i]), first + around + more));
+    const inBed = Math.min(alarm, Math.max(first, alarm - around - more));
+    lost.push(Math.max(0, inBed + around - alarm));
+    prev = alarm; out = { alarm, inBed: 1440 + inBed };
+  }
+  memo.nights.set(date, out);
+  return out;
+}
+
+/** Getting up: the alarm of a planned night, else the usual time. */
+export const wakeFor = (s: State, date: string): number => nightBefore(s, date)?.alarm ?? usualWake(s, date);
+
+/** Wake time: 8:00, or earlier when the first commitment needs it. */
+function usualWake(s: State, date: string): number {
   const wake = s.settings.wake + (s.days[addDays(date, -1)]?.sleepShift || 0); // last night's bedtime moved later: so does getting up
-  if (!Number.isFinite(leave)) return wake;
-  return Math.min(wake, leave - s.settings.morningMin - morningAddOns(s, date).reduce((x, m) => x + m.minutes, 0));
+  return Math.min(wake, latestUp(s, date));
 }
 
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
 export function bedPrepFor(s: State, date: string): number {
+  const night = nightBefore(s, addDays(date, 1));
+  if (night) return night.inBed - bedtimeExtras(s, date) - (s.settings.bedPrepMin ?? 50);
   const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1))) - bedtimeExtras(s, date);
   // out late: Off Duty starts once he's home and bedtime moves later, but never so late that a full night no longer fits
   // before tomorrow's start: then Off Duty is shorter instead
@@ -224,9 +266,19 @@ export function fixedBlocks(s: State, date: string): Block[] {
   const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50);
   // home late before an early start: the night is shorter, getting up stays when tomorrow needs it
   const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1)) - inBed));
-  const extras = bedAddOns(s, date);
+  const extras = bedAddOns(s, date), night = nightBefore(s, addDays(date, 1));
   out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
-  out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
+  if (night) out.push({ key: 'f:sleep', start: inBed, end: 1440 + night.alarm, title: 'In bed', sub: `Alarm ${fmtT(night.alarm)}`, kind: 'sleep', blocking: true });
+  else out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
+  // last night went past midnight: what was left of it then opens this day
+  const last = nightBefore(s, date);
+  if (last && last.inBed > 1440) {
+    const eve = addDays(date, -1), bed = last.inBed - 1440, got = bedPrepFor(s, eve) - 1440;
+    const offAt = Math.max(Math.min(got, homeAt(s, eve) - 1440), got - (s.days[eve]?.offDutyMin ?? st.offDutyMin));
+    if (got > 0 && got > offAt) out.push({ key: 'f:y:off', start: Math.max(0, offAt), end: got, title: 'Off Duty', kind: 'routine', blocking: true });
+    if (bed > got) out.push({ key: 'f:y:bed', start: Math.max(0, got), end: bed, title: 'Bedtime routine', kind: 'routine', blocking: true });
+    out.push({ key: 'f:y:sleep', start: bed, end: last.alarm, title: 'In bed', sub: `Alarm ${fmtT(last.alarm)}`, kind: 'sleep', blocking: true });
+  }
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 

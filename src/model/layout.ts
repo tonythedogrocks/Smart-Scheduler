@@ -1,6 +1,6 @@
 import type { State, Mission, Evt } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekStart } from './time';
-import { bedPrepFor, eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, nightBefore, sunTimes, wakeFor, type Block } from './schedule';
+import { bedPrepFor, eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, isTrip, nightBefore, tripsHome, sunTimes, wakeFor, type Block } from './schedule';
 import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successOdds } from './learn';
 import { choreComesUp, choreDue } from './chores';
 import type { Forecast, Must, Need } from './forecast';
@@ -51,9 +51,23 @@ export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string
  * the next morning allows it, at most twice a week.
  */
 export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
+  if (s.settings.nights) { // (planned nights are already as late as they can be)
+    // tasks away from home come before the bedtime routine; one that only fits later moves the routine to when he's back
+    const kept = date === fc.today && s.days[date]?.plan?.sig === planSig(s, date), home = date < fc.today ? undefined : tripsHome(s, date, kept);
+    const plan = layoutWhole(s, fc, date, now, home) as DayPlan;
+    if (kept || date < fc.today) return plan;
+    const lost = (p: PlanItem[]) => ((p as any).missing as string[] || []).filter((id) => isTrip(s.missions.find((m) => m.id === id))).length;
+    if (!lost(plan)) return plan;
+    const bed = plan.find((i) => i.key === 'f:bed'), sleep = plan.find((i) => i.key === 'f:sleep');
+    if (bed && sleep) for (let t = Math.ceil((bed.start + 30) / 30) * 30; t <= sleep.start - (bed.end - bed.start); t += 30) {
+      const got = layoutWhole(s, fc, date, now, t) as DayPlan;
+      if (lost(got) < lost(plan)) return got;
+    }
+    return plan;
+  }
   const base = layoutWhole(s, fc, date, now) as DayPlan;
   const missing = (base as any).missing as string[] | undefined;
-  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today || s.settings.nights) return base; // (planned nights are already as late as they can be)
+  if (!missing?.length || s.days[date]?.sleepShift !== undefined || date < fc.today) return base;
   if (date === fc.today && (s.running || s.days[date]?.plan?.sig === planSig(s, date))) return base;
   const ws = weekStart(date);
   let used = 0; for (let d = ws; weekStart(d) === ws; d = addDays(d, 1)) if (d !== date && s.days[d]?.sleepShift) used++;
@@ -78,12 +92,12 @@ const clone = (p: PlanItem[]) => Object.assign(p.map((i) => ({ ...i })), { missi
  * rest is arranged around it: at the time that costs the other tasks least, and never one that ranks above it.
  * If it still can't fit, a task that stands in for it (`insteadOf`) goes in.
  */
-function layoutWhole(s: State, fc: Forecast, date: string, now: number): PlanItem[] {
-  let plan = layoutCore(s, fc, date, now);
+function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: number): PlanItem[] {
+  let plan = layoutCore(s, fc, date, now, undefined, [], home);
   if (date < fc.today || !s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived)) return plan;
   if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return plan;
   if (s.updatedAt >= 0 && wholeOf !== s) { wholeOf = s; wholeMemo = new Map(); }
-  const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
+  const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}|${home ?? ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
   if (known) return clone(known);
   const { needs } = dayNeeds(s, fc, date, date === fc.today ? liveRun(s, now) : undefined);
   const rowOf = (id: string) => Math.min(R.extra, ...needs.filter((n) => n.missionId === id).map((n) => n.row), ...(s.missions.some((m) => m.id === id && m.kind === 'chore') ? [R.due] : []));
@@ -93,10 +107,10 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number): PlanIte
     const had = mins(plan);
     let top: { items: PlanItem[]; cost: number } | null = null;
     // each stretch the fixed day leaves long enough: both ends of it, and every half hour between
-    const ats = new Set(freeSlots(fixedBlocks(s, date), date === fc.today ? round5(minsOf(now)) : 0).filter(([x, y]) => y - x >= n.min)
+    const ats = new Set(freeSlots(fixedBlocks(s, date, home), date === fc.today ? round5(minsOf(now)) : 0).filter(([x, y]) => y - x >= n.min)
       .flatMap(([x, y]) => [round5(x), Math.floor((y - n.min) / 5) * 5, ...Array.from({ length: 48 }, (_, i) => i * 30).filter((a) => a > x && a + n.min < y)]));
     for (const at of [...ats].sort((a, b) => a - b)) {
-      const items = layoutCore(s, fc, date, now, { id: n.missionId, at });
+      const items = layoutCore(s, fc, date, now, { id: n.missionId, at }, [], home);
       const got = mins(items);
       if (!got.has(n.missionId)) continue;
       let cost = 0;
@@ -109,16 +123,16 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number): PlanIte
   const has = (id: string) => plan.some((i) => i.missionId === id);
   const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && !has(m.id) && !has(m.insteadOf)
     && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
-  if (also.length) plan = layoutCore(s, fc, date, now, undefined, also);
+  if (also.length) plan = layoutCore(s, fc, date, now, undefined, also, home);
   if (s.updatedAt >= 0) wholeMemo.set(k, clone(plan));
   return plan;
 }
 
-function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { id: string; at: number }, also: Mission[] = []): PlanItem[] {
+function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { id: string; at: number }, also: Mission[] = [], home?: number): PlanItem[] {
   const flex = eventsOn(s, date).find((e) => e.leaveWindow);
   if (flex) return flexDay(s, fc, date, now, flex);
   const today = fc.today, isToday = date === today, tIdx = diffDays(today, date);
-  const fixed = fixedBlocks(s, date);
+  const fixed = fixedBlocks(s, date, home);
   const nowMin = isToday ? minsOf(now) : date < today ? 1e9 : -1;
   const mb0 = fixed.find((b) => b.key === 'f:morning');
   const leftHome = !!mb0 && fixed.some((b) => b.key !== 'f:morning' && b.blocking && (b.kind === 'travel' || b.kind === 'event') && b.start >= mb0.end && b.start <= nowMin);
@@ -234,7 +248,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { 
     if (waits && mb0) forbid.push([mb0.start, mb0.end + gapM]); // breakfast is the last part of the morning routine
     if (waits) for (const e of eventsOn(s, date)) if (e.eating) forbid.push([e.start, e.end + gapM]);
     const night = m.workout ? nightBefore(s, addDays(date, 1)) : null; // a hard workout is over well before bed (the trip home may come after)
+    const bedR = s.settings.nights && isTrip(m) ? fixed.find((b) => b.key === 'f:bed') : undefined; // home for good before the bedtime routine
     let lo = 0, hi = night ? night.inBed - s.settings.nights!.workoutGap + (m.travel || 0) : 1e9;
+    if (bedR) hi = Math.min(hi, bedR.start);
     if (m.daylight && sun) { lo = Math.ceil(sun[0] / 5) * 5; hi = Math.floor(sun[1]); }
     if (m.window) { lo = Math.max(lo, m.window[0]); hi = Math.min(hi, m.window[1]); }
     lo = Math.max(lo, s.days[date]?.notBefore?.[m.id] ?? 0); // this day only: not before a set time

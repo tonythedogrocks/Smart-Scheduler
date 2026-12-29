@@ -360,8 +360,9 @@ describe('living through a day', () => {
       const s = go([]); expect(wakeFor(s, D(12))).toBe(600);
       const b = fixedBlocks(s, D(12));
       expect(b.find((x) => x.key === 'f:sleep')).toMatchObject({ start: 1500, end: 2040, title: 'In bed', sub: 'Alarm 10:00' });
-      expect(b.find((x) => x.key === 'f:bed')).toMatchObject({ start: 1455, end: 1500 });
-      expect(b.filter((x) => x.key.startsWith('f:y:')).map((x) => [x.start, x.end])).toEqual([[0, 15], [15, 60], [60, 600]]); // last night, past midnight
+      const din = b.find((x) => x.key === 'f:dinner')!, dish = b.find((x) => x.key === 'f:dishes2');
+      expect(b.find((x) => x.key === 'f:bed')!.start).toBe(dish?.end ?? din.end); // right after dinner, not right before bed
+      expect(b.filter((x) => x.key.startsWith('f:y:')).map((x) => [x.start, x.end])).toEqual([[0, 60], [60, 600]]); // last night, past midnight
     });
     it('eases an hour a day toward an early start, and up to two hours a day after it', () => {
       expect(up(go([[14, 420, 780]]), 9, 17)).toEqual([600, 580, 520, 460, 400, 340, 460, 580, 600]);
@@ -384,6 +385,26 @@ describe('living through a day', () => {
       expect([12, 13, 14, 15, 16].map((d) => len(s, d))).toEqual([570, 570, 570, 570, 540]);
       const r = go([]); r.days[D(20)] = { slept: 430 }; // 1 h short, in the middle
       expect([18, 19, 20, 21, 22, 23, 24].map((d) => len(r, d))).toEqual([540, 540, 555, 555, 555, 555, 540]);
+    });
+    it('the evening: one part right after dinner and dishes, the routine once home for good', () => {
+      const x = { afterMeal: { title: 'After', min: 5 }, routine: 10 };
+      const at = (s: any, d: number) => { const b = fixedBlocks(s, D(d)), f = (k: string) => b.find((y) => y.key === k); return { din: f('f:dinner')!, dish: f('f:dishes2'), after: f('f:after')!, bed: f('f:bed')!, sleep: f('f:sleep')!, off: b.filter((y) => y.kind === 'offduty') }; };
+      const home = at(go([], x), 12), fed = home.dish?.end ?? home.din.end;
+      expect([home.after.start, home.after.end, home.bed.start, home.bed.end]).toEqual([fed, fed + 5, fed + 5, fed + 15]);
+      expect(home.off.reduce((a, o) => a + o.end - o.start, 0)).toBe(120);
+      const out = at(go([[12, 1230, 1290]], x), 12); // out 8:30 to 9:30 PM, 20 min each way
+      expect(out.after.start).toBe(out.dish?.end ?? out.din.end); expect(out.bed.start).toBe(1310);
+      const s = go([[12, 1080, 1200]], x); s.events[0].meals = ['dinner']; // dinner eaten out
+      const ate = at(s, 12); expect([ate.after.start, ate.bed.start]).toEqual([1220, 1225]);
+      const early = at(go([[13, 420, 780]], x), 12); // in bed 8:40 PM: Off Duty keeps its 2 hours around the two
+      expect(early.sleep.start).toBe(1240); expect(early.bed.end).toBeLessThanOrEqual(1240);
+    });
+    it('a task away from home goes before the routine, or the routine waits for him', () => {
+      const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 20, guarantee: [{ from: D(1), min: 420 }] };
+      const run = (ev: any) => { const s = go(ev, { afterMeal: { title: 'After', min: 5 }, routine: 10, workoutGap: 60 }); s.missions = [m] as any; const now = on(D(12), 400), l = layoutDay(s, forecast(s, now), D(12), now); return { w: l.find((x) => x.missionId === 'w')!, bed: l.find((x) => x.key === 'f:bed')!, sleep: l.find((x) => x.key === 'f:sleep')! }; };
+      const a = run([]); expect(a.w.end).toBeLessThanOrEqual(a.bed.start);
+      const b = run([[12, 640, 1070]]); // away until dinner: only the evening is left
+      expect(b.w).toBeTruthy(); expect(b.bed.start).toBeGreaterThanOrEqual(b.w.end); expect(b.w.end - 20).toBeLessThanOrEqual(b.sleep.start - 60);
     });
     it('workouts end 4 hours before getting in bed', () => {
       const s = go([[13, 420, 780]]); const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 0, guarantee: [{ from: D(1), min: 420 }] };

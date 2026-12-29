@@ -1,4 +1,4 @@
-import type { State, Evt } from './types';
+import type { State, Evt, Mission } from './types';
 import { addDays, dateOf, fmtDur, fmtT, minsOf, parseD, weekday } from './time';
 import { cookMinutes } from './learn';
 
@@ -93,7 +93,7 @@ export function nightBefore(s: State, date: string): Night | null {
   for (let i = 0; days[i] <= date; i++) {
     const eve = addDays(days[i], -1), home = homeAt(s, eve);
     const more = Math.round(lost.slice(-4).reduce((x, y) => x + y / 4, 0) / 5) * 5; // 15 min a night for each hour
-    const first = home ? home - 1440 + bedtimeExtras(s, eve) + (s.settings.bedPrepMin ?? 50) : -Infinity;
+    const first = home ? home - 1440 + eveningMin(s, eve) : -Infinity;
     let alarm = Math.min(alarms[i], prev + c.later);
     if (first > alarm - around - more) alarm = Math.max(alarm, Math.min(up(days[i]), first + around + more));
     const inBed = Math.min(alarm, Math.max(first, alarm - around - more));
@@ -116,7 +116,7 @@ function usualWake(s: State, date: string): number {
 /** Start of getting ready for bed; moves earlier when tomorrow starts early. */
 export function bedPrepFor(s: State, date: string): number {
   const night = nightBefore(s, addDays(date, 1));
-  if (night) return night.inBed - bedtimeExtras(s, date) - (s.settings.bedPrepMin ?? 50);
+  if (night) return night.inBed; // (what he does before bed is earlier in the evening: see fixedBlocks)
   const prep = s.settings.bedPrep - (s.settings.wake - wakeFor(s, addDays(date, 1))) - bedtimeExtras(s, date);
   // out late: Off Duty starts once he's home and bedtime moves later, but never so late that a full night no longer fits
   // before tomorrow's start: then Off Duty is shorter instead
@@ -128,15 +128,38 @@ export function bedPrepFor(s: State, date: string): number {
 /** When he's back home from the day's last outing (0 if he isn't out). */
 const homeAt = (s: State, date: string) => Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
 
+/** Planned nights: how long everything he does before bed takes that evening. */
+const routineMin = (s: State, date: string) => (s.settings.nights?.routine ?? s.settings.bedPrepMin ?? 50) + bedtimeExtras(s, date);
+const eveningMin = (s: State, date: string) => routineMin(s, date) + (s.settings.nights?.afterMeal?.min ?? 0);
+
+/** Something that takes him out of the house. */
+export const isTrip = (m?: Mission) => !!m && (!!m.travel || !!m.outdoor);
+/** When he's back from the day's last task away from home: done, running, or (with `planned`) in the day's saved plan. */
+export function tripsHome(s: State, date: string, planned = true): number {
+  const trip = (id: string) => isTrip(s.missions.find((m) => m.id === id));
+  return Math.max(0, ...s.logs.filter((l) => l.date === date && l.end > 0 && trip(l.missionId)).map((l) => minsOf(l.end)),
+    ...(planned ? (s.days[date]?.plan?.items || []).filter((p) => trip(p.missionId)).map((p) => p.end) : []));
+}
+
 const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;
 
-export function fixedBlocks(s: State, date: string): Block[] {
+/** What's fixed on a day. `home`: when he's back from the last task the app sends him out for. */
+export function fixedBlocks(s: State, date: string, home?: number): Block[] {
+  const out = dayBlocks(s, date, home), last = nightBefore(s, date);
+  // last night went past midnight: what was left of it then opens this day
+  if (last && last.inBed > 1440) for (const b of dayBlocks(s, addDays(date, -1)))
+    if (/^f:(off2*|after|bed|sleep)$/.test(b.key) && b.end > 1440) out.push({ ...b, key: `f:y:${b.key.slice(2)}`, start: Math.max(0, b.start - 1440), end: b.end - 1440, kind: b.kind === 'sleep' ? 'sleep' : 'routine' });
+  return out.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   const st = s.settings;
   const out: Block[] = [];
   // Planning assumes he starts on time.
   const wake = wakeFor(s, date);
   const prep = bedPrepFor(s, date);
-  const off = Math.max(Math.min(prep, homeAt(s, date)), prep - (s.days[date]?.offDutyMin ?? st.offDutyMin));
+  const night = nightBefore(s, addDays(date, 1)), offMin = s.days[date]?.offDutyMin ?? st.offDutyMin;
+  let off = Math.max(Math.min(prep, homeAt(s, date)), prep - offMin);
   // Planned length; on the day it lasts until he taps Done (see layoutDay).
   const mEnd = s.days[date]?.morningEnd;
   // things done as part of the morning routine on their days (e.g. measuring before breakfast) make it longer
@@ -147,7 +170,7 @@ export function fixedBlocks(s: State, date: string): Block[] {
   for (const e0 of eventsOn(s, date)) {
     // open-ended: runs to bedtime until he taps I'm back; then it ended a trip home before that
     const ba = e0.untilBack ? s.days[date]?.backAt : undefined;
-    const e = !e0.untilBack ? e0 : { ...e0, end: ba && dateOf(ba) === date ? Math.max(e0.start, minsOf(ba) - (e0.travelBack ?? e0.travel)) : prep };
+    const e = !e0.untilBack ? e0 : { ...e0, end: ba && dateOf(ba) === date ? Math.max(e0.start, minsOf(ba) - (e0.travelBack ?? e0.travel)) : night ? Math.max(e0.start, prep - eveningMin(s, date) - (e0.travelBack ?? e0.travel)) : prep };
     if (e.travel) out.push({ key: `f:to:${e.id}`, start: e.start - e.travel, end: e.start, title: `Travel to ${e.title}`, sub: `${e.travel} min`, kind: 'travel', evtId: e.id, blocking: true });
     out.push({ key: `f:ev:${e.id}`, start: e.start, end: e.end, title: e.title, sub: e.note, kind: 'event', evtId: e.id, blocking: true });
     const back = e.travelBack ?? e.travel;
@@ -255,31 +278,36 @@ export function fixedBlocks(s: State, date: string): Block[] {
     if (lunchEnd > 0 && (tailFits.has('lunch') || day.ate?.lunch)) out.push(dishBlock('f:dishes1', 'lunch', lunchEnd, 'After lunch'));
     if (dinnerEnd > 0 && (tailFits.has('dinner') || day.ate?.dinner)) out.push(dishBlock('f:dishes2', 'dinner', dinnerEnd, 'After dinner'));
   }
+  let inBed = prep + (night ? 0 : bedtimeExtras(s, date) + (st.bedPrepMin ?? 50));
+  const extras = bedAddOns(s, date), detail = extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only';
+  if (night) {
+    // both as early as they can be: one after the last meal and its dishes, the routine once he's also home for good
+    const back = Math.max(0, ...out.filter((b) => b.kind === 'event' || b.kind === 'travel').map((b) => b.end));
+    const fed = Math.max(dinnerEnd > 0 ? dinnerEnd : Math.max(lunchEnd, morningEnd, back), ...out.filter((b) => b.key.startsWith('f:dishes')).map((b) => b.end));
+    const at = (from: number, len: number) => { let t = from; for (let b; (b = busy.find(([x, y]) => overlaps(t, t + len, x, y))); ) t = b[1]; return t; };
+    const am = st.nights!.afterMeal, len = routineMin(s, date);
+    const a = am ? at(fed, am.min) : fed, r = at(Math.max(a + (am?.min ?? 0), fed, back, home), len);
+    if (am) out.push({ key: 'f:after', start: a, end: a + am.min, title: am.title, sub: `${am.min} min`, kind: 'routine', blocking: true });
+    out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
+    inBed = Math.max(prep, r + len);
+    // Off Duty keeps its length: it starts earlier by what the two take out of it
+    const mine = [[a, a + (am?.min ?? 0)], [r, r + len]];
+    for (let i = 0; i < 4; i++) off = Math.max(Math.min(prep, back, r), prep - offMin - mine.reduce((x, [p, q]) => x + Math.max(0, Math.min(q, prep) - Math.max(p, off)), 0));
+  }
   const shift = s.days[date]?.sleepShift;
-  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : `Protected · ${fmtDur(prep - off)} before bed`, kind: 'offduty', blocking: true });
+  out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : `Protected · ${fmtDur(night ? Math.min(offMin, prep - off) : prep - off)} before bed`, kind: 'offduty', blocking: true });
   // a late dinner (or its dishes) inside Off Duty: Off Duty goes around it
-  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2').sort((x, y) => x.start - y.start)) {
+  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2' || (!!night && (x.key === 'f:after' || x.key === 'f:bed'))).sort((x, y) => x.start - y.start)) {
     const o = out.find((x) => x.kind === 'offduty' && x.start < b.end && b.start < x.end); if (!o) continue;
     if (b.start - o.start < 5) { o.start = Math.min(o.end, b.end); continue; }
     if (o.end - b.end >= 5) out.push({ ...o, key: `${o.key}2`, start: b.end });
     o.end = b.start;
   }
-  const inBed = prep + bedtimeExtras(s, date) + (st.bedPrepMin ?? 50);
   // home late before an early start: the night is shorter, getting up stays when tomorrow needs it
   const sleepLen = Math.max(0, Math.min(st.sleepMin ?? 480, 1440 + wakeFor(s, addDays(date, 1)) - inBed));
-  const extras = bedAddOns(s, date), night = nightBefore(s, addDays(date, 1));
-  out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail: extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only', kind: 'routine', blocking: true });
+  if (!night) out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail, kind: 'routine', blocking: true });
   if (night) out.push({ key: 'f:sleep', start: inBed, end: 1440 + night.alarm, title: 'In bed', sub: `Alarm ${fmtT(night.alarm)}`, kind: 'sleep', blocking: true });
   else out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
-  // last night went past midnight: what was left of it then opens this day
-  const last = nightBefore(s, date);
-  if (last && last.inBed > 1440) {
-    const eve = addDays(date, -1), bed = last.inBed - 1440, got = bedPrepFor(s, eve) - 1440;
-    const offAt = Math.max(Math.min(got, homeAt(s, eve) - 1440), got - (s.days[eve]?.offDutyMin ?? st.offDutyMin));
-    if (got > 0 && got > offAt) out.push({ key: 'f:y:off', start: Math.max(0, offAt), end: got, title: 'Off Duty', kind: 'routine', blocking: true });
-    if (bed > got) out.push({ key: 'f:y:bed', start: Math.max(0, got), end: bed, title: 'Bedtime routine', kind: 'routine', blocking: true });
-    out.push({ key: 'f:y:sleep', start: bed, end: last.alarm, title: 'In bed', sub: `Alarm ${fmtT(last.alarm)}`, kind: 'sleep', blocking: true });
-  }
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 

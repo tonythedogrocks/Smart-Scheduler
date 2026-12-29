@@ -404,6 +404,17 @@ describe('living through a day', () => {
       const early = at(go([[13, 420, 780]], x), 12); // in bed 8:40 PM: Off Duty keeps its 2 hours around the two
       expect(early.sleep.start).toBe(1240); expect(early.bed.end).toBeLessThanOrEqual(1240);
     });
+    it('dinner does not count as Off Duty, and cooking for himself moves dinner so Off Duty is one block', () => {
+      const x = { afterMeal: { title: 'After', min: 5 }, routine: 10 };
+      const look = (day: any) => { const s = go([[13, 440, 780]], x); s.settings.dishDays = []; s.days[D(12)] = day; const b = fixedBlocks(s, D(12)); const off = b.filter((y) => y.kind === 'offduty' && y.end > y.start);
+        for (const o of off) for (const y of b) if (y !== o && y.blocking && y.end > y.start) expect(y.start < o.end && o.start < y.end, `${y.title} over Off Duty`).toBe(false);
+        return { off, total: off.reduce((n, o) => n + o.end - o.start, 0), din: b.find((y) => y.key === 'f:dinner')!, lunch: b.find((y) => y.key === 'f:lunch')!, bed: b.find((y) => y.key === 'f:sleep')!.start }; };
+      const set = look({}); // dinner at its usual time
+      expect(set.bed).toBe(1260); expect(set.total).toBe(120); expect(set.off.length).toBe(2);
+      const own = look({ cook: true });
+      expect(own.total).toBe(120); expect(own.off.length).toBe(1); expect(own.off[0].end).toBe(own.bed); expect(own.din.start).toBeLessThan(set.din.start); expect(own.din.start - own.lunch.end).toBeGreaterThanOrEqual(180);
+      const fam = look({ cook: 'family' }); expect(fam.din.start).toBe(set.din.start); expect(fam.total).toBe(120); // the family's time stays
+    });
     it('a task away from home goes before the routine, or the routine waits for him', () => {
       const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 20, guarantee: [{ from: D(1), min: 420 }] };
       const run = (ev: any) => { const s = go(ev, { afterMeal: { title: 'After', min: 5 }, routine: 10, workoutGap: 60 }); s.missions = [m] as any; const now = on(D(12), 400), l = layoutDay(s, forecast(s, now), D(12), now); return { w: l.find((x) => x.missionId === 'w')!, bed: l.find((x) => x.key === 'f:bed')!, sleep: l.find((x) => x.key === 'f:sleep')! }; };

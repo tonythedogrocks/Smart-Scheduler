@@ -257,6 +257,12 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   // cooking for himself: dinner isn't tied to the family's time, so it waits the full gap after lunch
   const own = day.cook && !fam;
   if (own && lunchEnd > 0) dinnerWant = Math.max(dinnerWant, lunchEnd + (st.bigMealGap ?? 180));
+  // cooking for himself on a planned night: dinner moves earlier when that keeps Off Duty in one piece (never sooner after lunch than usual)
+  if (own && night && day.dinnerAt === undefined && day.cookAt === undefined && day.cookStart === undefined && !day.ate?.dinner) {
+    const t = Math.floor((prep - offMin - eveningMin(s, date) - dish - mealLen(s, 'dinner', date)) / 5) * 5, from = t - cookLen;
+    if (t < dinnerWant && t >= 1020 && from >= morningEnd && (lunchEnd <= 0 || t >= lunchEnd + (st.bigMealGap ?? 180)) && free(from, cookLen + mealLen(s, 'dinner', date) + dish)
+      && !out.some((b) => (b.kind === 'event' || b.kind === 'travel') && b.end > from)) dinnerWant = t;
+  }
   if (day.cook) {
     let cs = day.cookStart !== undefined ? minsOf(day.cookStart) : day.cookAt ?? dinnerWant - cookLen;
     // not while he's out: as soon as there's room after
@@ -290,14 +296,14 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
     if (am) out.push({ key: 'f:after', start: a, end: a + am.min, title: am.title, sub: `${am.min} min`, kind: 'routine', blocking: true });
     out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
     inBed = Math.max(prep, r + len);
-    // Off Duty keeps its length: it starts earlier by what the two take out of it
-    const mine = [[a, a + (am?.min ?? 0)], [r, r + len]];
-    for (let i = 0; i < 4; i++) off = Math.max(Math.min(prep, back, r), prep - offMin - mine.reduce((x, [p, q]) => x + Math.max(0, Math.min(q, prep) - Math.max(p, off)), 0));
+    // Off Duty keeps its length: it starts earlier by what these two and dinner (cooking and dishes too) take out of it
+    const mine = [[a, a + (am?.min ?? 0)], [r, r + len], ...out.filter((b) => b.key === 'f:cook' || b.key === 'f:dishes2' || (b.kind === 'meal' && b.meal === 'dinner')).map((b) => [b.start, b.end])];
+    for (let i = 0; i < 8; i++) off = Math.max(Math.min(prep, back, r), prep - offMin - mine.reduce((x, [p, q]) => x + Math.max(0, Math.min(q, prep) - Math.max(p, off)), 0));
   }
   const shift = s.days[date]?.sleepShift;
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : `Protected · ${fmtDur(night ? Math.min(offMin, prep - off) : prep - off)} before bed`, kind: 'offduty', blocking: true });
   // a late dinner (or its dishes) inside Off Duty: Off Duty goes around it
-  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2' || (!!night && (x.key === 'f:after' || x.key === 'f:bed'))).sort((x, y) => x.start - y.start)) {
+  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2' || (!!night && (x.key === 'f:after' || x.key === 'f:cook' || x.key === 'f:bed'))).sort((x, y) => x.start - y.start)) {
     const o = out.find((x) => x.kind === 'offduty' && x.start < b.end && b.start < x.end); if (!o) continue;
     if (b.start - o.start < 5) { o.start = Math.min(o.end, b.end); continue; }
     if (o.end - b.end >= 5) out.push({ ...o, key: `${o.key}2`, start: b.end });

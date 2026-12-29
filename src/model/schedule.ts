@@ -130,15 +130,19 @@ const homeAt = (s: State, date: string) => Math.max(0, ...eventsOn(s, date).filt
 
 /** The bedtime routine's set length that evening: the base plus its extras. */
 export const routineSet = (s: State, date: string) => (s.settings.nights?.routine ?? s.settings.bedPrepMin ?? 50) + bedtimeExtras(s, date);
+/** Which extras an evening's bedtime routine has (an extra moved to another day counts as the one it stands for). */
+export const routineWith = (s: State, date: string) => [...new Set(bedAddOns(s, date).map((m) => m.sameAs ?? m.id))].sort();
 /**
- * How long the bedtime routine takes that evening. Extras differ by night, so what's learned is a share of the set length:
- * the median of the last 14 timed ones before it (3 or more; one far off is a mis-tap or a forgotten one).
+ * How long the bedtime routine takes that evening. Each combination of extras has its own memory: the median of the
+ * last 14 timed evenings with exactly the same ones (one far off is a mis-tap or a forgotten one), else the set length.
  */
 export function routineMin(s: State, date: string): number {
-  const set = routineSet(s, date);
-  const took = Object.entries(s.days).filter(([d, r]) => d < date && r.bedtime?.end !== undefined && r.bedtime.of > 0).sort(([a], [b]) => b.localeCompare(a))
-    .map(([, r]) => [(r.bedtime!.end! - r.bedtime!.start) / 60000, r.bedtime!.of]).filter(([m, of]) => m >= 3 && m >= of / 4 && m <= of * 4).slice(0, 14).map(([m, of]) => m / of).sort((a, b) => a - b);
-  return took.length < 3 ? set : Math.max(5, Math.ceil(Math.round(set * took[Math.floor(took.length / 2)]) / 5) * 5);
+  const set = routineSet(s, date), combo = routineWith(s, date).join();
+  const took = Object.entries(s.days).filter(([d, r]) => d < date && r.bedtime?.end !== undefined && (r.bedtime.with ?? routineWith(s, d)).join() === combo).sort(([a], [b]) => b.localeCompare(a))
+    .map(([, r]) => (r.bedtime!.end! - r.bedtime!.start) / 60000).filter((m) => m >= 3 && m >= set / 4 && m <= set * 4).slice(0, 14).sort((a, b) => a - b);
+  if (!took.length) return set;
+  const k = took.length >> 1, mid = took.length % 2 ? took[k] : (took[k - 1] + took[k]) / 2;
+  return Math.max(5, Math.ceil(Math.round(mid) / 5) * 5);
 }
 
 /** Something that takes him out of the house. */

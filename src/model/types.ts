@@ -46,6 +46,7 @@ export interface Mission {
   notFloor?: boolean;      // habit that isn't part of the day's floor
   nth?: number[];          // with days: only these weeks of the month (1-5; 5 = last)
   atBedtime?: boolean;     // done inside the bedtime routine on its days (cadence like inMorning, or weekdays / weeks of the month), which starts earlier by its minutes
+  sameAs?: string;         // a one-off copy of another extra (moved to another day): timed as that one
   inMorning?: boolean;     // done inside the morning routine on its days (every `everyDays` from `notBefore`), which runs longer by its minutes
   rightAfter?: string;     // starts the moment this other task ends (same day), or not that day
   leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals
@@ -119,7 +120,7 @@ export interface DayRec {
   rest?: boolean;          // this date is (true) or isn't (false) the rest day, overriding the usual one
   dishDuty?: boolean;      // dishes after lunch and dinner on this date, even if it's not a usual dish day
   dishes?: Partial<Record<'lunch' | 'dinner', { start: number; end?: number }>>; // dishes he timed (timestamps)
-  bedtime?: { start: number; end?: number; of: number }; // the bedtime routine he timed (timestamps), and its set length that night with extras
+  bedtime?: { start: number; end?: number; with?: string[] }; // the bedtime routine he timed (timestamps), and which extras it had
   ate?: Partial<Record<'lunch' | 'dinner', { at: number; big?: boolean; end?: number }>>; // confirmed meals: start (minutes from midnight), whether it was large, and end: when he tapped done eating
   skipped?: string[];      // tasks he skipped for the day: off the plan until tomorrow
   misses?: { m: string; at: number; skip?: boolean }[]; // planned blocks that passed unstarted, or that he skipped

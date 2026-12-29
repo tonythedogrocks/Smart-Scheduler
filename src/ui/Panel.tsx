@@ -1,5 +1,5 @@
 import { S, actions, go } from '../model/store';
-import { routineSet } from '../model/schedule';
+import { routineWith } from '../model/schedule';
 import { bedDate, type DayVM, type PanelVM } from '../model/vm';
 import { fmtDur, nowTs } from '../model/time';
 import { fromHM, toHM, useTick } from './bits';
@@ -58,7 +58,7 @@ export function Panel({ p, day }: { p: PanelVM; day: DayVM }) {
                 <span class="caption" style="align-self:flex-start;font-size:17px;transform:rotate(-1.5deg)">BEDTIME ROUTINE... {fmtDur(Math.max(0, (nowTs() - r.start) / 60000))}</span>
                 <button type="button" class="big fin" onClick={() => actions.setDay(d, { bedtime: { ...r, end: nowTs() } })}>DONE!</button>
               </>
-            ) : <button type="button" class="big go" onClick={() => actions.setDay(d, { bedtime: { start: nowTs(), of: routineSet(s, d) } })}>START!</button>;
+            ) : <button type="button" class="big go" onClick={() => actions.setDay(d, { bedtime: { start: nowTs(), with: routineWith(s, d) } })}>START!</button>;
         })()}
         {p.act === 'cook' && p.date && (
           dayRec.cookEnd ? <span class="caption" style="align-self:flex-start;font-size:17px">COOKED. DINNER'S ON.</span>

@@ -431,6 +431,17 @@ describe('living through a day', () => {
       expect(w).toBeTruthy();
     });
   });
+  it('a small habit does not sit between the piece of deadline work he is on and the rest of it', () => {
+    for (const kind of ['danger', 'caution']) {
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 30; m.unitsLeft = 8; m.unitsTotal = 8; delete m.after; delete m.labels; s.logs = []; s.days = { [MON]: { skipMeals: ['lunch', 'dinner'] } };
+      s.missions = [m, { id: 'small', objectiveId: '', title: 'Small', kind: 'habit', energy: 'mental', minutes: 15, minLevel: 1, core: true } as any];
+      s.events = [[545, 600], [800, 900], [920, 1300]].map(([a, b]) => ({ id: `e${a}`, title: 'Out', kind: 'event', date: MON, start: a, end: b, travel: 0 })) as any; // free 600-800 and 900-920
+      s.running = { missionId: m.id, units: 4, plannedMin: 120, startedAt: on(MON, 600) } as any;
+      const fc = forecast(s, on(MON, 610)); fc.must[m.id] = { kind, title: 'x' } as any;
+      const l = layoutDay(s, fc, MON, on(MON, 610)), rest = l.filter((x) => x.missionId === m.id && !x.running), h = l.find((x) => x.missionId === 'small')!;
+      expect(rest.length, kind).toBe(1); expect(rest[0].start).toBeLessThanOrEqual(725); expect(h.start).toBeGreaterThanOrEqual(rest[0].end);
+    }
+  });
   it('three or more pieces in a row join into one block, however many small gaps they close', () => {
     const items = [780, 915, 1050, 1185].map((start, i) => ({ key: `m:${i}`, missionId: 'm', start, end: start + 132, units: 6, min: 132 }));
     joinTouching(items);

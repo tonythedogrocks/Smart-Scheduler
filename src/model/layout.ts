@@ -113,7 +113,7 @@ const clone = (p: PlanItem[]) => Object.assign(p.map((i) => ({ ...i })), { missi
  */
 function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: number): PlanItem[] {
   let plan = layoutCore(s, fc, date, now, [], [], home);
-  if (date < fc.today || !(s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived) || Object.values(fc.must).some((x) => x.kind !== 'caution'))) return plan;
+  if (date < fc.today || !(s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived) || Object.keys(fc.must).length)) return plan;
   if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return plan;
   if (s.updatedAt >= 0 && wholeOf !== s) { wholeOf = s; wholeMemo = new Map(); }
   const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}|${home ?? ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
@@ -144,20 +144,30 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
   const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && !has(m.id) && !has(m.insteadOf)
     && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
   if (also.length) plan = layoutCore(s, fc, date, now, [], also, home);
-  // a small habit moves into a gap FINAL SHOT and DANGER ZONE work can't use, when that makes room for more of it
+  // a small habit moves into a gap FINAL SHOT and DANGER ZONE work can't use, when that makes room for more of it,
+  // or when it would sit between two pieces of the same deadline work (what's done or running counts as a piece)
   const urgent = new Set(needs.filter((n) => (n.row === R.final || n.row === R.danger) && s.missions.some((m) => m.id === n.missionId && m.kind === 'work')).map((n) => n.missionId));
   const rush = (t: Map<string, number>) => [...urgent].reduce((a, id) => a + (t.get(id) || 0), 0);
-  if (urgent.size) for (const small of plan.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.end - i.start <= 30 && !holds.some((h) => h.id === i.missionId))) {
+  const unitOf = (id: string) => (s.missions.find((m) => m.id === id)?.minutes || 0) * factor(s, id);
+  const between = (p: PlanItem[], h: { id?: string; start: number; end: number }): string | undefined => {
+    const rest = p.filter((i) => i.missionId !== h.id && i.end > i.start);
+    const a = rest.filter((i) => i.end <= h.start + 1).sort((x, y) => y.end - x.end)[0], b = rest.filter((i) => i.start >= h.end - 1).sort((x, y) => x.start - y.start)[0];
+    return a?.missionId && a.missionId === b?.missionId && h.start - a.end <= 20 && b.start - h.end <= 20 && (fc.must[a.missionId] || a.running) && s.missions.some((m) => m.id === a.missionId && m.kind === 'work') ? a.missionId : undefined;
+  };
+  if (urgent.size || Object.keys(fc.must).length) for (const small of plan.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.end - i.start <= 30 && !holds.some((h) => h.id === i.missionId))) {
     const m = s.missions.find((x) => x.id === small.missionId)!, len = small.end - small.start;
     if (m.kind !== 'habit' || m.travel || m.rightAfter || m.steps?.length) continue;
     const had = mins(plan), open = freeSlots(fixedBlocks(s, date, home), date === fc.today ? round5(minsOf(now)) : 0);
     const gaps = plan.filter((i) => i.kind === 'mission').reduce((g, i) => g.flatMap(([a, b]) => (i.end <= a || i.start >= b ? [[a, b]] : [[a, i.start], [i.end, b]]) as [number, number][]), open);
+    const split = between(plan, { id: m.id, start: small.start, end: small.end }), least = Math.min(...[...urgent, ...(split ? [split] : [])].map(unitOf));
+    if (!split && !urgent.size) continue;
     const ats = [...new Set([...gaps.map(([a]) => round5(a)), ...open.map(([, b]) => Math.floor((b - len) / 5) * 5)])].filter((a) => open.some(([x, y]) => a >= x && a + len <= y));
-    let top: { items: PlanItem[]; more: number; at: number } | null = null;
+    let top: { items: PlanItem[]; more: number; at: number; spare: boolean } | null = null;
     for (const at of ats) {
       const items = layoutCore(s, fc, date, now, [...holds, { id: m.id, at }], also, home), got = mins(items), more = rush(got) - rush(had);
-      if (more < 5 || [...had].some(([id, was]) => !urgent.has(id) && (got.get(id) || 0) < was)) continue;
-      if (!top || more > top.more || (more === top.more && Math.abs(at - small.start) < Math.abs(top.at - small.start))) top = { items, more, at };
+      if (more < (split ? 0 : 5) || [...had].some(([id, was]) => !urgent.has(id) && (got.get(id) || 0) < was) || (split && between(items, { id: m.id, start: at, end: at + len }))) continue;
+      const spare = open.some(([x, y]) => at >= x && at + len <= y && y - x < least); // a gap too short for even one step of that work
+      if (!top || more > top.more || (more === top.more && (spare !== top.spare ? spare : Math.abs(at - small.start) < Math.abs(top.at - small.start)))) top = { items, more, at, spare };
     }
     if (top) { plan = top.items; holds.push({ id: m.id, at: top.at }); }
   }

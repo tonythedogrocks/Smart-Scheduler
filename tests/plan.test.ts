@@ -379,6 +379,11 @@ describe('living through a day', () => {
     it('the first planned night starts from the usual wake-up, and days before it are untouched', () => {
       const s = go([], { from: D(12) }); expect(wakeFor(s, D(11))).toBe(s.settings.wake); expect(wakeFor(s, D(12))).toBe(Math.min(600, s.settings.wake + 120));
     });
+    it('an alarm set by hand for one morning wins, and the nights before ease toward it', () => {
+      const s = go([[14, 420, 780]]); s.days[D(13)] = { alarm: 460 };
+      expect(up(s, 11, 15)).toEqual([580, 520, 460, 340, 460]);
+      expect(fixedBlocks(s, D(12)).find((x) => x.key === 'f:sleep')!.start).toBe(1440 + 460 - 540);
+    });
     it('a night he really slept short is made up over the next 4, even one before the system started', () => {
       const len = (s: any, d: number) => { const x = fixedBlocks(s, D(d)).find((y) => y.key === 'f:sleep')!; return x.end - x.start; };
       const s = go([], { from: D(13) }); s.days[D(12)] = { slept: 370 }; // 2 h short

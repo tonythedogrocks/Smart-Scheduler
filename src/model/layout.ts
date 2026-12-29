@@ -529,9 +529,10 @@ export function joinTouching(items: { key: string; kind?: string; missionId?: st
   const open = (x: (typeof items)[number]) => !!x.missionId && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
   for (const a of [...items].sort((x, y) => x.start - y.start)) {
     if (!items.includes(a) || !open(a)) continue;
-    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= a.end && y.start - a.end < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > a.end));
+    let reach = a.end; // where its last piece really ended: joining closes the small gaps, so the joined block ends sooner
+    const next = () => items.find((y) => y !== a && open(y) && y.missionId === a.missionId && y.start >= reach && y.start - reach < 5 && !items.some((z) => z !== a && z !== y && z.start < y.start && z.end > reach));
     for (let b = next(); b; b = next()) {
-      a.end += b.end - b.start; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
+      reach = b.end; a.end += b.end - b.start; a.units = (a.units || 0) + (b.units || 0); a.min = (a.min || 0) + (b.min || 0); a.baseMin = (a.baseMin || 0) + (b.baseMin || 0);
       if (b.must && (!a.must || b.must === 'final')) a.must = b.must;
       items.splice(items.indexOf(b), 1);
     }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { sample } from './fixture';
 import { forecast } from '../src/model/forecast';
-import { layoutDay, planSig, type PlanItem } from '../src/model/layout';
+import { joinTouching, layoutDay, planSig, type PlanItem } from '../src/model/layout';
 import { fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
 import { addDays, fmtT } from '../src/model/time';
 import type { State } from '../src/model/types';
@@ -430,6 +430,11 @@ describe('living through a day', () => {
       expect(bed).toBe(1240); if (w) expect(w.end).toBeLessThanOrEqual(bed - 240);
       expect(w).toBeTruthy();
     });
+  });
+  it('three or more pieces in a row join into one block, however many small gaps they close', () => {
+    const items = [780, 915, 1050, 1185].map((start, i) => ({ key: `m:${i}`, missionId: 'm', start, end: start + 132, units: 6, min: 132 }));
+    joinTouching(items);
+    expect(items).toHaveLength(1); expect(items[0]).toMatchObject({ start: 780, end: 780 + 4 * 132, units: 24 });
   });
   it('later days count from what the schedules before them really hold: no step missing, none planned twice', () => {
     for (const at of [600, 780, 900, 1020, 1200]) {

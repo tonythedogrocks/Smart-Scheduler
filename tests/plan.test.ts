@@ -475,6 +475,23 @@ describe('living through a day', () => {
     expect(plan(S(), MON, on(MON, 660)).some((x) => x.missionId === m.id && !x.done && x.start < 780)).toBe(true);
     setNowOverride(null);
   });
+  it('what is left after a pause moves on when he does not come back to it, and the screen never shows a time already gone', async () => {
+    const { S, actions, adopt } = await import('../src/model/store'), { setNowOverride } = await import('../src/model/time'), { dayView, lateItem, shownDay } = await import('../src/model/vm');
+    const go = (min: number) => { const t = on(MON, min); setNowOverride(new Date(t).toISOString()); return t; };
+    const save = (t: number) => { const sig = planSig(S(), MON); if (S().days[MON].plan?.sig !== sig) actions.savePlan(sig, dayView(S(), t, MON).items.filter((i) => i.kind === 'mission' && !i.done && !i.running).map((i) => ({ key: i.key, missionId: i.missionId!, start: i.start, end: i.end, title: i.title, units: i.units, baseMin: i.baseMin, min: i.min })) as any); };
+    const s = fresh(); s.logs = []; s.events = []; s.days = { [MON]: { morningEnd: on(MON, 540), skipMeals: ['lunch', 'dinner'] } };
+    let t = go(600); adopt(s); save(t);
+    const first = dayView(S(), t, MON).panels.find((p) => p.missionId && !p.done && p.units && S().missions.find((m) => m.id === p.missionId)!.kind === 'work')!;
+    actions.start(first.missionId!, first.units!, first.baseMin!, undefined, first.key); save(t);
+    t = go(613); actions.finish(false); save(t); // the rest is planned from 610
+    expect(S().days[MON].plan!.items.some((x) => x.start === 610)).toBe(true);
+    t = go(670);
+    for (const p of shownDay(S(), t, MON).panels) if (p.missionId && !p.done) expect(p.start).toBeGreaterThanOrEqual(665);
+    const late = lateItem(S(), dayView(S(), t, MON), t)!; expect(late.start).toBe(610);
+    actions.recordMiss(late.missionId!, late.start); save(t);
+    expect(lateItem(S(), dayView(S(), t, MON), t)).toBeUndefined();
+    setNowOverride(null);
+  });
   it('three or more pieces in a row join into one block, however many small gaps they close', () => {
     const items = [780, 915, 1050, 1185].map((start, i) => ({ key: `m:${i}`, missionId: 'm', start, end: start + 132, units: 6, min: 132 }));
     joinTouching(items);

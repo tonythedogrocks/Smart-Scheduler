@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { S, L, actions, go, setLocal } from '../model/store';
-import { AHEAD, dayView } from '../model/vm';
+import { AHEAD, dayView, lateItem, shownDay } from '../model/vm';
 import { GRACE, planSig } from '../model/layout';
 import { liveRun } from '../model/learn';
 import { eatingNow } from '../model/schedule';
@@ -24,8 +24,7 @@ export function App() {
   useEffect(() => onSyncStatus(() => bumpSync((n) => n + 1)), []);
   useTick(30000);
   const s = S(), l = L(), now = nowTs(), today = dateOf(now), nav = l.nav;
-  const day = dayView(s, now, nav.date || today);
-  const todayView = day.isToday ? day : dayView(s, now, today);
+  const day = shownDay(s, now, nav.date || today), todayView = dayView(s, now, today); // todayView: the plan as saved
   const open = nav.open ? day.panels.find((p) => p.key === nav.open)
     // a block can get a new key as plans shift: follow it by its mission
     || day.panels.find((p) => p.missionId && p.missionId === /^(?:m:(.+):p?\d+|r:(.+))$/.exec(nav.open)?.slice(1).find(Boolean) && !p.done) : undefined;
@@ -56,7 +55,7 @@ export function App() {
     if (S() !== s || S().running || document.visibilityState !== 'visible' || !isFresh()) return;
     const nm = minsOf(nowTs());
     if (eatingNow(S(), today, nm)) return;
-    const late = todayView.items.find((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId && i.start + GRACE <= nm);
+    const late = lateItem(s, todayView, nowTs());
     if (late) actions.recordMiss(late.missionId!, late.start);
     else {
       const meal = todayView.items.find((i) => i.kind === 'fixed' && i.block?.kind === 'meal' && !i.block.ate && i.block.meal && i.start + (S().days[today]?.mealMoved?.[i.block.meal] === i.start ? 30 : GRACE) <= nm);

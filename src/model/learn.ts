@@ -90,7 +90,8 @@ export function expectedBusy(s: State, today: string, wd: number): number {
 /** Today's misses that really were misses (not ones where he was in fact doing that task then). Skips count too. */
 export function realMisses(s: State, date: string): { m: string; at: number; skip?: boolean }[] {
   const logs = s.logs.filter((l) => l.date === date);
-  return (s.days[date]?.misses || []).filter((x) => !logs.some((l) => l.missionId === x.m && minsOf(l.start) <= x.at + 5 && (l.end <= 0 || minsOf(l.end) >= x.at)));
+  return (s.days[date]?.misses || []).filter((x) => !logs.some((l) => l.missionId === x.m && minsOf(l.start) <= x.at + 5 && (l.end <= 0 || minsOf(l.end) >= x.at + (l.done ? 0 : 5))));
+  // (what's left after a pause is planned from the pause, rounded down: the session that just ended doesn't cover it)
 }
 
 // ---- When things get done: success by time of day x energy type, learned from what he marks.

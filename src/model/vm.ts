@@ -1,8 +1,8 @@
 import type { State } from './types';
-import { addDays, fmtT } from './time';
+import { addDays, fmtT, minsOf } from './time';
 import { forecast, type Forecast, type Must } from './forecast';
-import { layoutDay, type DayPlan, type PlanItem } from './layout';
-import { eventsOn } from './schedule';
+import { GRACE, layoutDay, type DayPlan, type PlanItem } from './layout';
+import { eatingNow, eventsOn } from './schedule';
 import { nice } from './seed';
 
 /** One row on the timeline, and what tapping it can do. */
@@ -44,6 +44,18 @@ export function dayView(s: State, now: number, date?: string): DayVM {
   const d = date && date >= today && date <= addDays(today, AHEAD) ? date : today;
   const items = layoutDay(s, fc, d, now);
   return { date: d, today, isToday: d === today, items, fc, panels: items.filter((it) => !it.key.startsWith('f:y:') || (d === today && !it.past)).map((it) => panelOf(s, it, d, d === today)) };
+}
+
+/** A planned block still unstarted 5 minutes after its time (none while a timer runs or he's eating). */
+export const lateItem = (s: State, v: DayVM, now: number): PlanItem | undefined => (!v.isToday || s.running || eatingNow(s, v.today, minsOf(now)) ? undefined
+  : v.items.find((i) => i.kind === 'mission' && !i.done && !i.running && i.missionId && i.start + GRACE <= minsOf(now)));
+
+/** What the screen shows: a block whose time has passed is already moved, even before that can be saved (offline, or still syncing). */
+export function shownDay(s: State, now: number, date?: string): DayVM {
+  const v = dayView(s, now, date), late = lateItem(s, v, now);
+  if (!late) return v;
+  const d = s.days[v.today] || {};
+  return dayView({ ...s, days: { ...s.days, [v.today]: { ...d, plan: undefined, misses: [...(d.misses || []), { m: late.missionId!, at: late.start }] } } }, now, date);
 }
 
 /** What comes after the current item today. */

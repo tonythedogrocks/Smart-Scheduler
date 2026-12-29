@@ -431,4 +431,14 @@ describe('living through a day', () => {
       expect(w).toBeTruthy();
     });
   });
+  it('a small habit moves into a gap urgent work cannot use, when that makes room for more of it', () => {
+    const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 40; m.unitsLeft = 200; delete m.after; delete m.labels; s.logs = []; s.days = { [MON]: { skipMeals: ['lunch', 'dinner'] } };
+    const small = { id: 'small', objectiveId: '', title: 'Small', kind: 'habit', energy: 'mental', minutes: 15, minLevel: 1, core: true } as any;
+    s.missions = [m, small];
+    // free time: two stretches, one with 15 minutes to spare for the habit and one with none
+    s.events = [[545, 600], [680, 700], [755, 1300]].map(([a, b]) => ({ id: `e${a}`, title: 'Out', kind: 'event', date: MON, start: a, end: b, travel: 0 })) as any; // free 600-680 and 700-755
+    const fc = forecast(s, on(MON, 480)); fc.must['exam-steps'] = { kind: 'danger', title: 'x' } as any;
+    const l = layoutDay(s, fc, MON, on(MON, 480)), h = l.find((x) => x.missionId === 'small')!, work = l.filter((x) => x.missionId === 'exam-steps').reduce((a, x) => a + x.units!, 0);
+    expect(work).toBe(3); expect(h.start).toBeGreaterThanOrEqual(740);
+  });
 });

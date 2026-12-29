@@ -93,8 +93,8 @@ const clone = (p: PlanItem[]) => Object.assign(p.map((i) => ({ ...i })), { missi
  * If it still can't fit, a task that stands in for it (`insteadOf`) goes in.
  */
 function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: number): PlanItem[] {
-  let plan = layoutCore(s, fc, date, now, undefined, [], home);
-  if (date < fc.today || !s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived)) return plan;
+  let plan = layoutCore(s, fc, date, now, [], [], home);
+  if (date < fc.today || !(s.missions.some((m) => (m.whole || m.insteadOf) && !m.archived) || Object.values(fc.must).some((x) => x.kind !== 'caution'))) return plan;
   if (date === fc.today && s.days[date]?.plan?.sig === planSig(s, date)) return plan;
   if (s.updatedAt >= 0 && wholeOf !== s) { wholeOf = s; wholeMemo = new Map(); }
   const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}|${home ?? ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
@@ -102,33 +102,51 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
   const { needs } = dayNeeds(s, fc, date, date === fc.today ? liveRun(s, now) : undefined);
   const rowOf = (id: string) => Math.min(R.extra, ...needs.filter((n) => n.missionId === id).map((n) => n.row), ...(s.missions.some((m) => m.id === id && m.kind === 'chore') ? [R.due] : []));
   const mins = (items: PlanItem[]) => { const t = new Map<string, number>(); for (const i of items) if (i.missionId && !i.done) t.set(i.missionId, (t.get(i.missionId) || 0) + i.end - i.start); return t; };
+  const holds: { id: string; at: number }[] = []; // times set first
   for (const n of needs) {
     if (!s.missions.find((m) => m.id === n.missionId)?.whole || plan.some((i) => i.missionId === n.missionId && !i.done)) continue;
     const had = mins(plan);
-    let top: { items: PlanItem[]; cost: number } | null = null;
+    let top: { items: PlanItem[]; cost: number; at: number } | null = null;
     // each stretch the fixed day leaves long enough: both ends of it, and every half hour between
     const ats = new Set(freeSlots(fixedBlocks(s, date, home), date === fc.today ? round5(minsOf(now)) : 0).filter(([x, y]) => y - x >= n.min)
       .flatMap(([x, y]) => [round5(x), Math.floor((y - n.min) / 5) * 5, ...Array.from({ length: 48 }, (_, i) => i * 30).filter((a) => a > x && a + n.min < y)]));
     for (const at of [...ats].sort((a, b) => a - b)) {
-      const items = layoutCore(s, fc, date, now, { id: n.missionId, at }, [], home);
+      const items = layoutCore(s, fc, date, now, [...holds, { id: n.missionId, at }], [], home);
       const got = mins(items);
       if (!got.has(n.missionId)) continue;
       let cost = 0;
       for (const [id, was] of had) { const lost = was - (got.get(id) || 0); if (lost > 0) cost += rowOf(id) < n.row ? 1e9 : lost * wt(rowOf(id)); }
-      if (cost < 1e9 && (!top || cost < top.cost)) top = { items, cost };
+      if (cost < 1e9 && (!top || cost < top.cost)) top = { items, cost, at };
     }
-    if (top) plan = top.items;
+    if (top) { plan = top.items; holds.push({ id: n.missionId, at: top.at }); }
   }
   // what still isn't on the plan (no room, or skipped): its short stand-in goes in, at its own rank
   const has = (id: string) => plan.some((i) => i.missionId === id);
   const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && !has(m.id) && !has(m.insteadOf)
     && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
-  if (also.length) plan = layoutCore(s, fc, date, now, undefined, also, home);
+  if (also.length) plan = layoutCore(s, fc, date, now, [], also, home);
+  // a small habit moves into a gap FINAL SHOT and DANGER ZONE work can't use, when that makes room for more of it
+  const urgent = new Set(needs.filter((n) => (n.row === R.final || n.row === R.danger) && s.missions.some((m) => m.id === n.missionId && m.kind === 'work')).map((n) => n.missionId));
+  const rush = (t: Map<string, number>) => [...urgent].reduce((a, id) => a + (t.get(id) || 0), 0);
+  if (urgent.size) for (const small of plan.filter((i) => i.kind === 'mission' && !i.done && !i.running && i.end - i.start <= 30 && !holds.some((h) => h.id === i.missionId))) {
+    const m = s.missions.find((x) => x.id === small.missionId)!, len = small.end - small.start;
+    if (m.kind !== 'habit' || m.travel || m.rightAfter || m.steps?.length) continue;
+    const had = mins(plan), open = freeSlots(fixedBlocks(s, date, home), date === fc.today ? round5(minsOf(now)) : 0);
+    const gaps = plan.filter((i) => i.kind === 'mission').reduce((g, i) => g.flatMap(([a, b]) => (i.end <= a || i.start >= b ? [[a, b]] : [[a, i.start], [i.end, b]]) as [number, number][]), open);
+    const ats = [...new Set([...gaps.map(([a]) => round5(a)), ...open.map(([, b]) => Math.floor((b - len) / 5) * 5)])].filter((a) => open.some(([x, y]) => a >= x && a + len <= y));
+    let top: { items: PlanItem[]; more: number; at: number } | null = null;
+    for (const at of ats) {
+      const items = layoutCore(s, fc, date, now, [...holds, { id: m.id, at }], also, home), got = mins(items), more = rush(got) - rush(had);
+      if (more < 5 || [...had].some(([id, was]) => !urgent.has(id) && (got.get(id) || 0) < was)) continue;
+      if (!top || more > top.more || (more === top.more && Math.abs(at - small.start) < Math.abs(top.at - small.start))) top = { items, more, at };
+    }
+    if (top) { plan = top.items; holds.push({ id: m.id, at: top.at }); }
+  }
   if (s.updatedAt >= 0) wholeMemo.set(k, clone(plan));
   return plan;
 }
 
-function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { id: string; at: number }, also: Mission[] = [], home?: number): PlanItem[] {
+function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { id: string; at: number }[] = [], also: Mission[] = [], home?: number): PlanItem[] {
   const flex = eventsOn(s, date).find((e) => e.leaveWindow);
   if (flex) return flexDay(s, fc, date, now, flex);
   const today = fc.today, isToday = date === today, tIdx = diffDays(today, date);
@@ -309,7 +327,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, hold?: { 
   // regret: how much a task loses if it can't have its best time of day
   const regret = (n: Need) => { const m = byId.get(n.missionId)!; const r = openBuckets.map((b) => odds.rate(typeOf(m), b)).sort((a, b) => b - a); return (r[0] || 0) - (r[1] ?? 0); };
   const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
-  if (hold) {
+  for (const hold of holds) {
     const i = queue.findIndex((n) => n.missionId === hold.id), m = byId.get(hold.id)!, L = limits(m);
     const at = hold.at, end = at + (queue[i]?.min ?? 0);
     if (i >= 0 && at >= L.lo && end <= L.hi && slots.some(([x, y]) => x <= at && end <= y) && !L.forbid.some(([a, b]) => at < b && a < end)) { const [n] = queue.splice(i, 1); placeAt(m, at, n.min, n.units, n.row); }

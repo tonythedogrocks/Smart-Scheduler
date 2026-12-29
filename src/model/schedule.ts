@@ -87,7 +87,8 @@ export function nightBefore(s: State, date: string): Night | null {
   const days: string[] = []; for (let i = -14; i <= 14; i++) { const d = addDays(date, i); if (d >= c.from) days.push(d); }
   const alarms = days.map(up);
   for (let i = days.length - 2; i >= 0; i--) alarms[i] = Math.min(alarms[i], alarms[i + 1] + c.earlier);
-  const around = c.need + c.awake + c.fall + c.settle, lost: number[] = [];
+  const around = c.need + c.awake + c.fall + c.settle, owed = (d: string) => { const x = s.days[d]?.slept; return x === undefined ? undefined : Math.max(0, c.need - x); };
+  const lost = [-4, -3, -2, -1].map((i) => owed(addDays(days[0], i)) ?? 0); // short nights before the first one planned here
   let prev = days[0] === c.from ? usualWake(s, addDays(c.from, -1)) : alarms[0], out: Night = { alarm: 0, inBed: 0 };
   for (let i = 0; days[i] <= date; i++) {
     const eve = addDays(days[i], -1), home = homeAt(s, eve);
@@ -96,7 +97,7 @@ export function nightBefore(s: State, date: string): Night | null {
     let alarm = Math.min(alarms[i], prev + c.later);
     if (first > alarm - around - more) alarm = Math.max(alarm, Math.min(up(days[i]), first + around + more));
     const inBed = Math.min(alarm, Math.max(first, alarm - around - more));
-    lost.push(Math.max(0, inBed + around - alarm));
+    lost.push(owed(days[i]) ?? Math.max(0, inBed + around - alarm)); // what he really slept, when known
     prev = alarm; out = { alarm, inBed: 1440 + inBed };
   }
   memo.nights.set(date, out);

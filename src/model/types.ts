@@ -108,6 +108,7 @@ export interface DayRec {
   t?: number; ft?: Record<string, number>; level?: Level; lunchAt?: number; dinnerAt?: number; lunchMin?: number; dinnerMin?: number; starts?: Record<string, number>; cook?: boolean | 'family'; cookAt?: number; cookStart?: number; cookEnd?: number; morningEnd?: number; dinnerTap?: number;
   backAt?: number;         // when he got home from an open-ended event (timestamp)
   offDutyMin?: number;     // this day only: length of Off Duty (0 = none)
+  slept?: number;          // minutes actually asleep the night that ended this morning, when known
   sleepShift?: number;     // tonight's bedtime (and tomorrow's wake-up) moved this many minutes later
   sleepShiftFor?: string;  // what it was moved for
   open?: [number, number]; // time won by finishing early: a re-plan today leaves it free (minutes from midnight)

@@ -378,6 +378,13 @@ describe('living through a day', () => {
     it('the first planned night starts from the usual wake-up, and days before it are untouched', () => {
       const s = go([], { from: D(12) }); expect(wakeFor(s, D(11))).toBe(s.settings.wake); expect(wakeFor(s, D(12))).toBe(Math.min(600, s.settings.wake + 120));
     });
+    it('a night he really slept short is made up over the next 4, even one before the system started', () => {
+      const len = (s: any, d: number) => { const x = fixedBlocks(s, D(d)).find((y) => y.key === 'f:sleep')!; return x.end - x.start; };
+      const s = go([], { from: D(13) }); s.days[D(12)] = { slept: 370 }; // 2 h short
+      expect([12, 13, 14, 15, 16].map((d) => len(s, d))).toEqual([570, 570, 570, 570, 540]);
+      const r = go([]); r.days[D(20)] = { slept: 430 }; // 1 h short, in the middle
+      expect([18, 19, 20, 21, 22, 23, 24].map((d) => len(r, d))).toEqual([540, 540, 555, 555, 555, 555, 540]);
+    });
     it('workouts end 4 hours before getting in bed', () => {
       const s = go([[13, 420, 780]]); const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 0, guarantee: [{ from: D(1), min: 420 }] };
       s.missions = [m] as any; const now = on(D(12), 400);

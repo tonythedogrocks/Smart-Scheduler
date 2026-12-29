@@ -431,6 +431,16 @@ describe('living through a day', () => {
       expect(w).toBeTruthy();
     });
   });
+  it('later days count from what the schedules before them really hold: no step missing, none planned twice', () => {
+    for (const at of [600, 780, 900, 1020, 1200]) {
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 40; m.unitsLeft = 20; m.unitsTotal = 20; delete m.after; delete m.labels; s.logs = []; s.missions = [m];
+      s.objectives.find((o) => o.id === m.objectiveId)!.due = addDays(MON, 2);
+      s.events = [0, 1, 2, 3].flatMap((d) => [[640, 675], [735, 770], [830, 865]].map(([a, b]) => ({ id: `g${d}${a}`, title: 'Out', kind: 'event', date: addDays(MON, d), start: a, end: b, travel: 0 }))) as any; // gaps that don't fit whole steps
+      const now = on(MON, at), fc = forecast(s, now); let total = 0;
+      for (let d = 0; d < 6; d++) total += layoutDay(s, fc, addDays(MON, d), now).filter((x) => x.missionId === m.id).reduce((a, x) => a + x.units!, 0);
+      expect(total, `at ${fmtT(at)}`).toBe(20);
+    }
+  });
   it('a small habit moves into a gap urgent work cannot use, when that makes room for more of it', () => {
     const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; m.minutes = 40; m.unitsLeft = 200; delete m.after; delete m.labels; s.logs = []; s.days = { [MON]: { skipMeals: ['lunch', 'dinner'] } };
     const small = { id: 'small', objectiveId: '', title: 'Small', kind: 'habit', energy: 'mental', minutes: 15, minLevel: 1, core: true } as any;

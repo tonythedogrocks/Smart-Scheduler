@@ -24,6 +24,8 @@ export interface Forecast {
   dangerIds: string[];
   /** last day the forecast looks at: a deadline that doesn't land by then lands "after" it */
   horizon: string;
+  /** deadline work per day again, when the first days do exactly this much */
+  replan: (placed: Need[][]) => Forecast['days'];
 }
 
 const BUFFER = 7;
@@ -278,7 +280,12 @@ export function forecast(s: State, now: number): Forecast {
   }
   const lateIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(real, o)).map((o) => o.id);
   const dangerIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(bestSim, o)).map((o) => o.id);
-  const v: Forecast = { today, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds, dangerIds, horizon: days[H].date };
+  const replan: Forecast['replan'] = (placed) => {
+    const u = new Map(units0), dn = new Map(done0);
+    placed.forEach((ns, t) => { for (const n of ns) if ((u.get(n.missionId) || 0) > 0) { u.set(n.missionId, Math.max(0, u.get(n.missionId)! - n.units)); if (!u.get(n.missionId)) dn.set(n.missionId, t); } });
+    return simulate('plan', placed.length, u, dn).alloc.map((needs, t) => ({ date: days[t].date, needs: placed[t] || needs }));
+  };
+  const v: Forecast = { today, replan, days: plan.alloc.map((needs, t) => ({ date: days[t].date, needs })), landing, warns, must, lateIds, dangerIds, horizon: days[H].date };
   memo = { k, v };
   return v;
 }

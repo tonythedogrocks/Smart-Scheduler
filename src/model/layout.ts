@@ -45,12 +45,31 @@ export function planSig(s: State, date: string): string {
 /** Today's plan, plus (when it was needed) how much later tonight's bedtime moved and for what. */
 export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string };
 
+const COUNT_DAYS = 7; // how many days ahead are counted from the real schedule; past that, the forecast's guess does
+const settledOf = new WeakMap<Forecast, { s: State; at: number; placed: Need[][] }>();
+/** The forecast for a later day, counted from what the schedules before it really hold (not from the guess of what fits). */
+function settled(s: State, fc: Forecast, date: string, now: number): Forecast {
+  const at = round5(minsOf(now)), kinds = new Map(s.missions.map((m) => [m.id, m.kind]));
+  let had = settledOf.get(fc);
+  if (!had || had.s !== s || had.at !== at) settledOf.set(fc, had = { s, at, placed: [] });
+  const upTo = Math.min(diffDays(fc.today, date), COUNT_DAYS), from = (n: number) => (n ? { ...fc, days: fc.replan(had!.placed.slice(0, n)) } : fc);
+  for (let t = had.placed.length; t < upTo; t++) had.placed.push(layoutOn(s, from(t), addDays(fc.today, t), now)
+    .filter((i) => i.missionId && kinds.get(i.missionId) === 'work' && !i.done && !i.running)
+    .map((i) => ({ missionId: i.missionId!, units: i.units || 0, min: i.end - i.start, baseMin: i.baseMin || 0, row: R.danger })));
+  return from(upTo);
+}
+
+/** Lay a day out, a later one counting from the days before it. */
+export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
+  return layoutOn(s, date > fc.today ? settled(s, fc, date, now) : fc, date, now);
+}
+
 /**
  * Lay a day out. If something from the top of the ranking (FINAL SHOT, due today, fitness, core floor, DANGER ZONE)
  * doesn't fit, bedtime (and the next wake-up) may move up to an hour later to make room: never shorter sleep, only when
  * the next morning allows it, at most twice a week.
  */
-export function layoutDay(s: State, fc: Forecast, date: string, now: number): DayPlan {
+function layoutOn(s: State, fc: Forecast, date: string, now: number): DayPlan {
   if (s.settings.nights) { // (planned nights are already as late as they can be)
     // tasks away from home come before the bedtime routine; one that only fits later moves the routine to when he's back
     const kept = date === fc.today && s.days[date]?.plan?.sig === planSig(s, date), home = date < fc.today ? undefined : tripsHome(s, date, kept);
@@ -537,13 +556,13 @@ function flexDay(s: State, fc: Forecast, date: string, now: number, flex: Evt): 
   const clash = (t: number) => others.some((e) => t - flex.travel < e.end + (e.travelBack ?? e.travel) && e.start - e.travel < t + len);
   for (let t = lo; t <= hi; t += 15) {
     if (clash(t) && t + 15 <= hi) continue;
-    const items = layoutDay(at(t), fc, date, now);
+    const items = layoutOn(at(t), fc, date, now);
     const fl = items.find((i) => i.block?.evtId === flex.id && i.block.kind === 'event');
     const mealOut = items.some((i) => i.block?.kind === 'note' && i.block.meal && fl && i.start < fl.start && !flex.meals?.includes(i.block.meal));
     const ok = !mealOut && floor.every((id) => items.some((i) => i.missionId === id)) && Object.keys(fc.must).every((id) => items.some((i) => i.missionId === id));
     if (ok || t + 15 > hi) return items;
   }
-  return layoutDay(at(hi), fc, date, now);
+  return layoutOn(at(hi), fc, date, now);
 }
 
 /** First start today at or after `fromMin` with `len` free minutes, around fixed blocks and today's planned blocks. */

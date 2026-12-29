@@ -135,7 +135,6 @@ export interface Nights {
   cap: number;             // latest alarm (minutes from midnight)
   earlier: number;         // most the alarm moves earlier from one day to the next
   later: number;           // most it moves later
-  afterMeal?: { title: string; min: number }; // done right after the day's last meal and its dishes
   routine?: number;        // the bedtime routine without its extras: as soon as he's home for good and done eating (default bedPrepMin)
   workoutGap: number;      // a workout ends at least this long before getting in bed
 }

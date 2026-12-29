@@ -93,7 +93,7 @@ export function nightBefore(s: State, date: string): Night | null {
   for (let i = 0; days[i] <= date; i++) {
     const eve = addDays(days[i], -1), home = homeAt(s, eve);
     const more = Math.round(lost.slice(-4).reduce((x, y) => x + y / 4, 0) / 5) * 5; // 15 min a night for each hour
-    const first = home ? home - 1440 + eveningMin(s, eve) : -Infinity;
+    const first = home ? home - 1440 + routineMin(s, eve) : -Infinity;
     let alarm = set(days[i]) ?? Math.min(alarms[i], prev + c.later);
     if (first > alarm - around - more) alarm = Math.max(alarm, Math.min(up(days[i]), first + around + more));
     const inBed = Math.min(alarm, Math.max(first, alarm - around - more));
@@ -128,9 +128,8 @@ export function bedPrepFor(s: State, date: string): number {
 /** When he's back home from the day's last outing (0 if he isn't out). */
 const homeAt = (s: State, date: string) => Math.max(0, ...eventsOn(s, date).filter((e) => !e.untilBack && e.end <= 1440).map((e) => e.end + (e.travelBack ?? e.travel)));
 
-/** Planned nights: how long everything he does before bed takes that evening. */
+/** Planned nights: how long the bedtime routine takes that evening. */
 const routineMin = (s: State, date: string) => (s.settings.nights?.routine ?? s.settings.bedPrepMin ?? 50) + bedtimeExtras(s, date);
-const eveningMin = (s: State, date: string) => routineMin(s, date) + (s.settings.nights?.afterMeal?.min ?? 0);
 
 /** Something that takes him out of the house. */
 export const isTrip = (m?: Mission) => !!m && (!!m.travel || !!m.outdoor);
@@ -148,7 +147,7 @@ export function fixedBlocks(s: State, date: string, home?: number): Block[] {
   const out = dayBlocks(s, date, home), last = nightBefore(s, date);
   // last night went past midnight: what was left of it then opens this day
   if (last && last.inBed > 1440) for (const b of dayBlocks(s, addDays(date, -1)))
-    if (/^f:(off2*|after|bed|sleep)$/.test(b.key) && b.end > 1440) out.push({ ...b, key: `f:y:${b.key.slice(2)}`, start: Math.max(0, b.start - 1440), end: b.end - 1440, kind: b.kind === 'sleep' ? 'sleep' : 'routine' });
+    if (/^f:(off2*|bed|sleep)$/.test(b.key) && b.end > 1440) out.push({ ...b, key: `f:y:${b.key.slice(2)}`, start: Math.max(0, b.start - 1440), end: b.end - 1440, kind: b.kind === 'sleep' ? 'sleep' : 'routine' });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
@@ -170,7 +169,7 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   for (const e0 of eventsOn(s, date)) {
     // open-ended: runs to bedtime until he taps I'm back; then it ended a trip home before that
     const ba = e0.untilBack ? s.days[date]?.backAt : undefined;
-    const e = !e0.untilBack ? e0 : { ...e0, end: ba && dateOf(ba) === date ? Math.max(e0.start, minsOf(ba) - (e0.travelBack ?? e0.travel)) : night ? Math.max(e0.start, prep - eveningMin(s, date) - (e0.travelBack ?? e0.travel)) : prep };
+    const e = !e0.untilBack ? e0 : { ...e0, end: ba && dateOf(ba) === date ? Math.max(e0.start, minsOf(ba) - (e0.travelBack ?? e0.travel)) : night ? Math.max(e0.start, prep - routineMin(s, date) - (e0.travelBack ?? e0.travel)) : prep };
     if (e.travel) out.push({ key: `f:to:${e.id}`, start: e.start - e.travel, end: e.start, title: `Travel to ${e.title}`, sub: `${e.travel} min`, kind: 'travel', evtId: e.id, blocking: true });
     out.push({ key: `f:ev:${e.id}`, start: e.start, end: e.end, title: e.title, sub: e.note, kind: 'event', evtId: e.id, blocking: true });
     const back = e.travelBack ?? e.travel;
@@ -259,7 +258,7 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   if (own && lunchEnd > 0) dinnerWant = Math.max(dinnerWant, lunchEnd + (st.bigMealGap ?? 180));
   // cooking for himself on a planned night: dinner moves earlier when that keeps Off Duty in one piece (never sooner after lunch than usual)
   if (own && night && day.dinnerAt === undefined && day.cookAt === undefined && day.cookStart === undefined && !day.ate?.dinner) {
-    const t = Math.floor((prep - offMin - eveningMin(s, date) - dish - mealLen(s, 'dinner', date)) / 5) * 5, from = t - cookLen;
+    const t = Math.floor((prep - offMin - routineMin(s, date) - dish - mealLen(s, 'dinner', date)) / 5) * 5, from = t - cookLen;
     if (t < dinnerWant && t >= 1020 && from >= morningEnd && (lunchEnd <= 0 || t >= lunchEnd + (st.bigMealGap ?? 180)) && free(from, cookLen + mealLen(s, 'dinner', date) + dish)
       && !out.some((b) => (b.kind === 'event' || b.kind === 'travel') && b.end > from)) dinnerWant = t;
   }
@@ -287,25 +286,21 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   let inBed = prep + (night ? 0 : bedtimeExtras(s, date) + (st.bedPrepMin ?? 50));
   const extras = bedAddOns(s, date), detail = extras.length ? `Tonight: ${extras.map((m) => `${m.title.match(/\((.*)\)/)?.[1] ?? m.title} +${m.minutes}`).join(', ')}` : 'Base routine only';
   if (night) {
-    // both as early as they can be: one after the last meal and its dishes, the routine once he's also home for good
+    // as early as it can be: after the last meal and its dishes, once he's home for good
     const back = Math.max(0, ...out.filter((b) => b.kind === 'event' || b.kind === 'travel').map((b) => b.end));
     const fed = Math.max(dinnerEnd > 0 ? dinnerEnd : Math.max(lunchEnd, morningEnd, back), ...out.filter((b) => b.key.startsWith('f:dishes')).map((b) => b.end));
     const at = (from: number, len: number) => { let t = from; for (let b; (b = busy.find(([x, y]) => overlaps(t, t + len, x, y))); ) t = b[1]; return t; };
-    const am = st.nights!.afterMeal, len = routineMin(s, date);
-    // the routine comes first; when it has to wait for him to be home, the other one doesn't
-    const r = at(Math.max(fed, back, home), len), sooner = am ? at(fed, am.min) : fed;
-    const a = !am || sooner + am.min <= r ? sooner : at(r + len, am.min);
-    if (am) out.push({ key: 'f:after', start: a, end: a + am.min, title: am.title, sub: `${am.min} min`, kind: 'routine', blocking: true });
+    const len = routineMin(s, date), r = at(Math.max(fed, back, home), len);
     out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
-    inBed = Math.max(prep, r + len, a + (am?.min ?? 0));
-    // Off Duty keeps its length: it starts earlier by what these two and dinner (cooking and dishes too) take out of it
-    const mine = [[a, a + (am?.min ?? 0)], [r, r + len], ...out.filter((b) => b.key === 'f:cook' || b.key === 'f:dishes2' || (b.kind === 'meal' && b.meal === 'dinner')).map((b) => [b.start, b.end])];
+    inBed = Math.max(prep, r + len);
+    // Off Duty keeps its length: it starts earlier by what the routine and dinner (cooking and dishes too) take out of it
+    const mine = [[r, r + len], ...out.filter((b) => b.key === 'f:cook' || b.key === 'f:dishes2' || (b.kind === 'meal' && b.meal === 'dinner')).map((b) => [b.start, b.end])];
     for (let i = 0; i < 8; i++) off = Math.max(Math.min(prep, back, r), prep - offMin - mine.reduce((x, [p, q]) => x + Math.max(0, Math.min(q, prep) - Math.max(p, off)), 0));
   }
   const shift = s.days[date]?.sleepShift;
   out.push({ key: 'f:off', start: off, end: prep, title: 'Off Duty', sub: shift ? `Protected · bedtime moved ${shift} min later${s.days[date]?.sleepShiftFor ? ` for ${s.days[date]!.sleepShiftFor}` : ''}` : `Protected · ${fmtDur(night ? Math.min(offMin, prep - off) : prep - off)} before bed`, kind: 'offduty', blocking: true });
   // a late dinner (or its dishes) inside Off Duty: Off Duty goes around it
-  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2' || (!!night && (x.key === 'f:after' || x.key === 'f:cook' || x.key === 'f:bed'))).sort((x, y) => x.start - y.start)) {
+  for (const b of out.filter((x) => (x.meal === 'dinner' && x.kind === 'meal') || x.key === 'f:dishes2' || (!!night && (x.key === 'f:cook' || x.key === 'f:bed'))).sort((x, y) => x.start - y.start)) {
     const o = out.find((x) => x.kind === 'offduty' && x.start < b.end && b.start < x.end); if (!o) continue;
     if (b.start - o.start < 5) { o.start = Math.min(o.end, b.end); continue; }
     if (o.end - b.end >= 5) out.push({ ...o, key: `${o.key}2`, start: b.end });

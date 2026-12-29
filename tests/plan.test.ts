@@ -395,12 +395,12 @@ describe('living through a day', () => {
       const x = { afterMeal: { title: 'After', min: 5 }, routine: 10 };
       const at = (s: any, d: number) => { const b = fixedBlocks(s, D(d)), f = (k: string) => b.find((y) => y.key === k); return { din: f('f:dinner')!, dish: f('f:dishes2'), after: f('f:after')!, bed: f('f:bed')!, sleep: f('f:sleep')!, off: b.filter((y) => y.kind === 'offduty') }; };
       const home = at(go([], x), 12), fed = home.dish?.end ?? home.din.end;
-      expect([home.after.start, home.after.end, home.bed.start, home.bed.end]).toEqual([fed, fed + 5, fed + 5, fed + 15]);
+      expect([home.bed.start, home.bed.end, home.after.start, home.after.end]).toEqual([fed, fed + 10, fed + 10, fed + 15]);
       expect(home.off.reduce((a, o) => a + o.end - o.start, 0)).toBe(120);
       const out = at(go([[12, 1230, 1290]], x), 12); // out 8:30 to 9:30 PM, 20 min each way
       expect(out.after.start).toBe(out.dish?.end ?? out.din.end); expect(out.bed.start).toBe(1310);
       const s = go([[12, 1080, 1200]], x); s.events[0].meals = ['dinner']; // dinner eaten out
-      const ate = at(s, 12); expect([ate.after.start, ate.bed.start]).toEqual([1220, 1225]);
+      const ate = at(s, 12); expect([ate.bed.start, ate.after.start]).toEqual([1220, 1230]);
       const early = at(go([[13, 420, 780]], x), 12); // in bed 8:40 PM: Off Duty keeps its 2 hours around the two
       expect(early.sleep.start).toBe(1240); expect(early.bed.end).toBeLessThanOrEqual(1240);
     });

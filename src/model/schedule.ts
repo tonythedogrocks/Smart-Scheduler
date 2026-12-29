@@ -292,10 +292,12 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
     const fed = Math.max(dinnerEnd > 0 ? dinnerEnd : Math.max(lunchEnd, morningEnd, back), ...out.filter((b) => b.key.startsWith('f:dishes')).map((b) => b.end));
     const at = (from: number, len: number) => { let t = from; for (let b; (b = busy.find(([x, y]) => overlaps(t, t + len, x, y))); ) t = b[1]; return t; };
     const am = st.nights!.afterMeal, len = routineMin(s, date);
-    const a = am ? at(fed, am.min) : fed, r = at(Math.max(a + (am?.min ?? 0), fed, back, home), len);
+    // the routine comes first; when it has to wait for him to be home, the other one doesn't
+    const r = at(Math.max(fed, back, home), len), sooner = am ? at(fed, am.min) : fed;
+    const a = !am || sooner + am.min <= r ? sooner : at(r + len, am.min);
     if (am) out.push({ key: 'f:after', start: a, end: a + am.min, title: am.title, sub: `${am.min} min`, kind: 'routine', blocking: true });
     out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
-    inBed = Math.max(prep, r + len);
+    inBed = Math.max(prep, r + len, a + (am?.min ?? 0));
     // Off Duty keeps its length: it starts earlier by what these two and dinner (cooking and dishes too) take out of it
     const mine = [[a, a + (am?.min ?? 0)], [r, r + len], ...out.filter((b) => b.key === 'f:cook' || b.key === 'f:dishes2' || (b.kind === 'meal' && b.meal === 'dinner')).map((b) => [b.start, b.end])];
     for (let i = 0; i < 8; i++) off = Math.max(Math.min(prep, back, r), prep - offMin - mine.reduce((x, [p, q]) => x + Math.max(0, Math.min(q, prep) - Math.max(p, off)), 0));

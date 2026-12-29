@@ -69,10 +69,19 @@ export function layoutDay(s: State, fc: Forecast, date: string, now: number): Da
  * doesn't fit, bedtime (and the next wake-up) may move up to an hour later to make room: never shorter sleep, only when
  * the next morning allows it, at most twice a week.
  */
+/** Tonight's bedtime routine still waiting 5 minutes past its time: when it can start now (after a running timer; it never moves bedtime itself). */
+function routineWaits(s: State, date: string, home: number, now: number): number {
+  const nm = minsOf(now), fixed = fixedBlocks(s, date, home), bed = fixed.find((b) => b.key === 'f:bed'), sleep = fixed.find((b) => b.key === 'f:sleep'), run = liveRun(s, now);
+  if (s.days[date]?.bedtime || !bed || !sleep || bed.start + GRACE > nm) return 0;
+  const free = run ? Math.max(nm, minsOf(run.startedAt) + run.plannedMin * factor(s, run.missionId)) : nm;
+  return Math.min(Math.ceil(free / 5) * 5, sleep.start - (bed.end - bed.start));
+}
+
 function layoutOn(s: State, fc: Forecast, date: string, now: number): DayPlan {
   if (s.settings.nights) { // (planned nights are already as late as they can be)
     // tasks away from home come before the bedtime routine; one that only fits later moves the routine to when he's back
-    const kept = date === fc.today && s.days[date]?.plan?.sig === planSig(s, date), home = date < fc.today ? undefined : tripsHome(s, date, kept);
+    const kept = date === fc.today && s.days[date]?.plan?.sig === planSig(s, date), back = date < fc.today ? undefined : tripsHome(s, date, kept);
+    const home = date === fc.today ? Math.max(back!, routineWaits(s, date, back!, now)) : back;
     const plan = layoutWhole(s, fc, date, now, home) as DayPlan;
     if (kept || date < fc.today) return plan;
     const lost = (p: PlanItem[]) => ((p as any).missing as string[] || []).filter((id) => isTrip(s.missions.find((m) => m.id === id))).length;
@@ -258,7 +267,9 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
   const saved = isToday ? s.days[date]?.plan : undefined;
   // (a timer running well past the start of what's next: the rest is shown after it, not at times already gone)
   const overrun = !!run && !!saved?.items.some((p) => p.start + GRACE <= nowMin);
-  if (saved && !overrun && saved.sig === planSig(s, date)) {
+  // (the bedtime routine has moved onto something planned: the evening is planned around it)
+  const bedNow = isToday ? fixed.find((b) => b.key === 'f:bed') : undefined, pushed = !!bedNow && !!s.settings.nights && !s.days[date]?.bedtime && !!saved?.items.some((p) => p.start < bedNow.end && bedNow.start < p.end);
+  if (saved && !overrun && !pushed && saved.sig === planSig(s, date)) {
     const gone = (id: string) => { const m = byId.get(id); return !m || m.archived || (m.kind === 'work' && (m.unitsLeft ?? 0) <= 0); };
     for (const p of saved.items) if (!gone(p.missionId) && !items.some((i) => i.key === p.key && (i.done || i.running))) items.push({ ...p, kind: 'mission', ...(tagOf(p.missionId) ? { must: tagOf(p.missionId) } : {}) });
     rename(new Map());

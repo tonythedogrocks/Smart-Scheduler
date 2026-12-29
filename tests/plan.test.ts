@@ -431,6 +431,16 @@ describe('living through a day', () => {
       time(12, 1430, 35); expect([bed(D(12)).start, bed(D(12)).end]).toEqual([1430, 1465]);
       expect(fixedBlocks(s, D(13)).find((x) => x.key === 'f:y:bed')).toMatchObject({ start: 0, end: 25 });
     });
+    it('a bedtime routine still waiting for its start moves along with the clock, and what is planned goes around it', () => {
+      const s = go([[13, 440, 780]], { routine: 30 }), d = D(12); s.updatedAt = ++n;
+      const at = (m: number) => layoutDay(s, forecast(s, on(d, m)), d, on(d, m)), bed = (m: number) => at(m).find((x) => x.key === 'f:bed')!;
+      s.days[d] = { morningEnd: on(d, 600), ate: { dinner: { at: 1080, end: 1100 } } }; const start = bed(1090).start, night = at(1090).find((x) => x.key === 'f:sleep')!.start;
+      s.days[d].plan = { sig: planSig(s, d), items: at(1090).filter((i) => i.kind === 'mission' && !i.done).map((i) => ({ key: i.key, missionId: i.missionId!, start: i.start, end: i.end, title: i.title, units: i.units, baseMin: i.baseMin, min: i.min })) };
+      expect(bed(start + 4).start).toBe(start);
+      for (const m of [start + 7, start + 31, start + 60]) { expect(bed(m).start - m, `at ${m}`).toBeGreaterThanOrEqual(0); expect(bed(m).start - m).toBeLessThan(5); expect(overlaps(at(m).filter((x) => x.end > m))).toBe(false); expect(at(m).find((x) => x.key === 'f:sleep')!.start).toBe(night); }
+      expect(bed(night - 5).end).toBe(night); // never past bedtime
+      s.days[d].bedtime = { start: on(d, start + 20) }; expect(bed(start + 40).start).toBe(start + 20);
+    });
     it('a task away from home goes before the routine, or the routine waits for him', () => {
       const m = { id: 'w', objectiveId: '', title: 'W', kind: 'practice', energy: 'physical', minutes: 60, minLevel: 1, workout: true, fitness: true, dailyCapMin: 60, travel: 20, guarantee: [{ from: D(1), min: 420 }] };
       const run = (ev: any) => { const s = go(ev, { routine: 15, workoutGap: 60 }); s.missions = [m] as any; const now = on(D(12), 400), l = layoutDay(s, forecast(s, now), D(12), now); return { w: l.find((x) => x.missionId === 'w')!, bed: l.find((x) => x.key === 'f:bed')!, sleep: l.find((x) => x.key === 'f:sleep')! }; };

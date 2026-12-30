@@ -518,6 +518,12 @@ describe('living through a day', () => {
     expect(lateItem(S(), dayView(S(), t, MON), t)).toBeUndefined();
     setNowOverride(null);
   });
+  it('a routine in stages, swapped for another one once a week and never on Sunday', () => {
+    const s = fresh(), h = (id: string, minutes: number, more: object) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'none', minutes, minLevel: 1, timeBox: true, days: [1, 2, 3, 4, 5, 6], ...more }) as any;
+    s.logs = []; s.events = []; s.days = {}; s.missions = [h('one', 15, { notAfter: addDays(MON, 6), insteadOf: 'swap' }), h('two', 25, { notBefore: addDays(MON, 7), insteadOf: 'swap' }), h('swap', 30, { everyDays: 7, notBefore: addDays(MON, 3) })];
+    const fc = forecast(s, NOW), got = Array.from({ length: 13 }, (_, i) => layoutDay(s, fc, addDays(MON, i), NOW).filter((x) => x.missionId).map((x) => `${x.missionId} ${x.end - x.start}`).join());
+    expect(got).toEqual(['one 15', 'one 15', 'one 15', 'swap 30', 'one 15', 'one 15', '', 'two 25', 'two 25', 'two 25', 'swap 30', 'two 25', 'two 25']);
+  });
   it('three or more pieces in a row join into one block, however many small gaps they close', () => {
     const items = [780, 915, 1050, 1185].map((start, i) => ({ key: `m:${i}`, missionId: 'm', start, end: start + 132, units: 6, min: 132 }));
     joinTouching(items);

@@ -1,5 +1,5 @@
 import type { State, Mission, Evt } from './types';
-import { addDays, dateOf, diffDays, minsOf, weekStart } from './time';
+import { addDays, dateOf, diffDays, minsOf, weekday, weekStart } from './time';
 import { bedPrepFor, eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, isTrip, nightBefore, tripsHome, sunTimes, wakeFor, type Block } from './schedule';
 import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successOdds } from './learn';
 import { choreComesUp, choreDue } from './chores';
@@ -150,7 +150,7 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
   }
   // what still isn't on the plan (no room, or skipped): its short stand-in goes in, at its own rank
   const has = (id: string) => plan.some((i) => i.missionId === id);
-  const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && !has(m.id) && !has(m.insteadOf)
+  const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && (!m.notAfter || date <= m.notAfter) && (!m.days || m.days.includes(weekday(date))) && !has(m.id) && !has(m.insteadOf)
     && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
   if (also.length) plan = layoutCore(s, fc, date, now, [], also, home);
   // a small habit moves into a gap FINAL SHOT and DANGER ZONE work can't use, when that makes room for more of it,

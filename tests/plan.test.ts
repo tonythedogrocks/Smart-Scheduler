@@ -518,6 +518,19 @@ describe('living through a day', () => {
     expect(lateItem(S(), dayView(S(), t, MON), t)).toBeUndefined();
     setNowOverride(null);
   });
+  it('a steady deadline is spread evenly even when the usual pace falls short; one that starts months from now changes nothing', () => {
+    const run = (steady: boolean, extra = false) => {
+      const s = fresh(); s.logs = []; s.days = {}; s.events = [];
+      const o = (id: string, due: string) => ({ id, skillId: '', title: id, sub: '', status: '', target: '', due, steady }), m = (id: string, unitsLeft: number, notBefore?: string) => ({ id, objectiveId: id, title: id, kind: 'work', energy: 'mental', minutes: 30, minLevel: 1, unitsLeft, unitsTotal: unitsLeft, notBefore }) as any;
+      s.objectives = [o('big', addDays(MON, 40)), ...(extra ? [o('later', addDays(MON, 300))] : [])]; s.missions = [m('big', 400), ...(extra ? [m('later', 100, addDays(MON, 200))] : [])];
+      return forecast(s, NOW);
+    };
+    const first = (f: ReturnType<typeof forecast>, row: number) => f.days[1].needs.filter((n) => n.row === row).reduce((a, n) => a + n.min, 0);
+    const even = first(run(true), 3), early = first(run(false), 3);
+    expect(even).toBeGreaterThan(0);
+    expect(even).toBeLessThan(early);
+    expect(run(true, true).days).toEqual(run(true).days);
+  });
   it('a daily goal has a short stand-in in the floor; its weekly swap has none, and moves to the next day it fits', () => {
     const h = (id: string, minutes: number, more: object) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'none', minutes, minLevel: 1, timeBox: true, days: [1, 2, 3, 4, 5, 6], ...more }) as any;
     const free: Record<number, number> = { 1: 60, 2: 20, 3: 32, 4: 12, 5: 45 }; // minutes free on each day from tomorrow

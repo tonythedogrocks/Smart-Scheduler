@@ -75,7 +75,10 @@ export function forecast(s: State, now: number): Forecast {
   const live = s.missions.filter((m) => !m.archived);
   const byId = new Map(live.map((m) => [m.id, m]));
   const unit = (m: Mission) => m.minutes * factor(s, m.id);
-  const objs = s.objectives.filter((o) => !o.done);
+  // a deadline whose work can't start for over a month isn't looked at yet
+  const month = addDays(today, 31), ahead = new Set(live.filter((m) => m.kind === 'work' && (m.unitsLeft ?? 0) > 0 && (!m.notBefore || m.notBefore <= month)).map((m) => m.objectiveId));
+  const later = new Set(live.filter((m) => m.kind === 'work' && (m.unitsLeft ?? 0) > 0 && !ahead.has(m.objectiveId)).map((m) => m.objectiveId));
+  const objs = s.objectives.filter((o) => !o.done && !later.has(o.id));
   const deadlineObjs = objs.filter((o) => o.due && live.some((m) => m.objectiveId === o.id && m.kind === 'work' && !m.errand && !isBig(m)));
   const dues = deadlineObjs.map((o) => diffDays(today, o.due!));
   const H = clamp(Math.max(14, ...dues.map((d) => d + 30)), 14, 150);
@@ -93,6 +96,8 @@ export function forecast(s: State, now: number): Forecast {
     return v;
   };
   const isDeadlineWork = (m: Mission) => m.kind === 'work' && !m.errand && !isBig(m) && deadlineObjs.some((o) => o.id === m.objectiveId);
+
+  const workOf = new Map(deadlineObjs.map((o) => [o.id, live.filter((m) => m.objectiveId === o.id && isDeadlineWork(m)).map((m) => ({ m, u: unit(m) }))]));
 
   // ---- Each day: free minutes (whole plan), and what he usually gets done (realistic).
   const share = usualShare(s, today), bestShare = usualShare(s, today, true);
@@ -132,13 +137,16 @@ export function forecast(s: State, now: number): Forecast {
     const best = sab ? 0 : bestShare * Math.max(0, workFree - hold);
     days.push({ date, sab, free: sab ? 0 : workFree, max: Math.max(0, workFree + offMin - hold), real, best, floor, big: Math.min(big, workFree), sabFree: sab ? workFree : 0, sabReal: sab ? share * Math.max(0, workFree - hold) : 0, sabBest: sab ? bestShare * Math.max(0, workFree - hold) : 0 });
   }
+  const keep = Array.from({ length: H + 1 }, (_, i) => Math.pow(DAY_KEEP, i));
   let sunCap = 0;
   const pushAll = new Set<string>(); // deadlines in DANGER ZONE or worse: the plan gives them every minute they can use // minutes a rest day gives deadlines, only when that's what saves one
   const realW = days.map((d) => d.real);
   const avgW = realW.reduce((a, b) => a + b, 0) / Math.max(1, realW.length);
+  const tailOf = new Map<string, number>();
   const safeOf = (o: Objective, extra: number) => {
-    const maxTail = Math.max(0, ...live.filter((m) => m.objectiveId === o.id && m.kind === 'work' && (units0.get(m.id) || 0) > 0).map(tail));
-    return Math.max(0, diffDays(today, o.due!) - extra - maxTail);
+    let v = tailOf.get(o.id);
+    if (v === undefined) tailOf.set(o.id, (v = diffDays(today, o.due!) - Math.max(0, ...live.filter((m) => m.objectiveId === o.id && m.kind === 'work' && (units0.get(m.id) || 0) > 0).map(tail))));
+    return Math.max(0, v - extra);
   };
   // soonest safe date first: a deadline with a long wait at the end (grading, a voucher) needs its work earlier
   // earliest due date first; among the same due date, the smallest job first (it gets done and locked in,
@@ -156,7 +164,7 @@ export function forecast(s: State, now: number): Forecast {
     const available = (m: Mission, t: number) => (!m.notBefore || addDays(today, t) >= m.notBefore) && (!m.onDate || m.onDate === addDays(today, t))
       && (m.afterNoWait || []).every((a) => !byId.get(a) || (doneIdx.get(a) ?? 1e9) <= t)
       && (m.after || []).every((a) => { const p = byId.get(a); return !p || (doneIdx.get(a) ?? 1e9) + (p.clock ? p.waitDays || 0 : 0) <= t; });
-    const remaining = (oid: string) => live.filter((m) => m.objectiveId === oid && isDeadlineWork(m)).reduce((a, m) => a + (units.get(m.id) || 0) * unit(m), 0);
+    const remaining = (oid: string) => (workOf.get(oid) || []).reduce((a, { m, u }) => a + (units.get(m.id) || 0) * u, 0);
     for (let t = 0; t < from; t++) alloc.push([]);
     for (let t = from; t <= H; t++) {
       const d = days[t], out: Need[] = [], usedBy = new Map<string, number>();
@@ -165,7 +173,7 @@ export function forecast(s: State, now: number): Forecast {
         let ow = Math.min(remaining(o.id), (owed.get(o.id + row) || 0) + amount);
         for (let progressed = true; progressed;) {
           progressed = false;
-          const ready = live.filter((m) => m.objectiveId === o.id && isDeadlineWork(m) && (units.get(m.id) || 0) > 0 && available(m, t))
+          const ready = (workOf.get(o.id) || []).map((x) => x.m).filter((m) => (units.get(m.id) || 0) > 0 && available(m, t))
             .sort((a, b) => Number(!!b.clock) - Number(!!a.clock) || tail(b) - tail(a));
           for (const m of ready) {
             const u1 = unit(m);
@@ -189,8 +197,8 @@ export function forecast(s: State, now: number): Forecast {
         if (t >= safe) return rem;
         let denom = 0;
         // a day further off is less certain to happen as planned, so it's counted on a little less (and work comes earlier)
-        for (let j = t; j <= Math.min(safe, H); j++) denom += realW[j] * Math.pow(DAY_KEEP, j - t);
-        if (safe > H) denom += (safe - H) * avgW * Math.pow(DAY_KEEP, H - t);
+        for (let j = t; j <= Math.min(safe, H); j++) denom += realW[j] * (o.steady ? 1 : keep[j - t]);
+        if (safe > H) denom += (safe - H) * avgW * (o.steady ? 1 : keep[H - t]);
         return denom > 0 ? (rem * realW[t]) / denom : rem;
       };
       if (left > 0) {
@@ -200,8 +208,8 @@ export function forecast(s: State, now: number): Forecast {
           let ahead = 0;
           const sh = order.map((o) => {
             const rem = remaining(o.id), safe = Math.min(H, safeOf(o, 0));
-            let fut = 0; for (let j = t + 1; j <= safe; j++) fut += realW[j] * Math.pow(DAY_KEEP, j - t);
-            const catchUp = mode === 'plan' ? Math.max(0, rem - Math.max(0, fut - ahead)) : 0;
+            let fut = 0; for (let j = t + 1; j <= safe; j++) fut += realW[j] * keep[j - t];
+            const catchUp = mode === 'plan' && !o.steady ? Math.max(0, rem - Math.max(0, fut - ahead)) : 0;
             ahead += rem;
             return [Math.max(paceShare(o, 0), catchUp), paceShare(o, BUFFER)];
           });

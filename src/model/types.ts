@@ -7,6 +7,7 @@ export interface Objective {
   t?: number; // last change, for sync
   id: string; skillId: string; title: string; sub: string; status: string; target: string;
   due?: string;            // real deadline (YYYY-MM-DD)
+  steady?: boolean;        // spread evenly up to its due date, instead of catching up early when the usual pace falls short
   dependsOn?: string[];    // lands when these objectives land
   done?: boolean; doneAt?: string;
 }

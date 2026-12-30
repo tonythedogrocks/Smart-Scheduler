@@ -26,6 +26,8 @@ export interface Forecast {
   horizon: string;
   /** deadline work per day again, when the first days do exactly this much */
   replan: (placed: Need[][]) => Forecast['days'];
+  /** what the first days' schedules really hold, once a later day is counted from them (task ids per day) */
+  laid?: Set<string>[];
 }
 
 const BUFFER = 7;
@@ -106,16 +108,17 @@ export function forecast(s: State, now: number): Forecast {
     const offMin = off ? Math.max(0, off.end - Math.max(off.start, from)) * 60 / (60 + brk) : 0;
     let free = slots.reduce((a, [x, y]) => a + (y - x >= 15 ? (y - x) * 60 / (60 + brk) : 0), 0);
     if (t === 0 && run) free -= Math.max(0, run.plannedMin * factor(s, run.missionId) - (now - run.startedAt) / 60000);
-    let floor = 0;
+    let floor = 0, goals = 0;
     for (const m of habitsDue(s, date, last)) {
       if (t === 0 && s.logs.some((l) => l.missionId === m.id && l.date === date && l.done)) continue;
       // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not leisure,
       // not the rest of the floor, and not anything skipped that day)
       if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) floor += unit(m);
+      if (m.bigGoal && !sab) goals += unit(m);
       if (m.everyDays && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) last.set(m.id, date);
     }
     // the big goals' share of a day (their weekly targets spread over the week)
-    let big = 0;
+    let big = goals;
     if (!sab) for (const m of live) if (isBig(m) && (!m.notBefore || date >= m.notBefore)) big += weeklyTarget(s, m, date, exCap) / 6;
     // later days: plans that usually come up that weekday, and holidays at half
     let hold = 0;

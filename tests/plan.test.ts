@@ -518,6 +518,16 @@ describe('living through a day', () => {
     expect(lateItem(S(), dayView(S(), t, MON), t)).toBeUndefined();
     setNowOverride(null);
   });
+  it('a daily goal has a short stand-in in the floor; its weekly swap has none, and moves to the next day it fits', () => {
+    const h = (id: string, minutes: number, more: object) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'none', minutes, minLevel: 1, timeBox: true, days: [1, 2, 3, 4, 5, 6], ...more }) as any;
+    const free: Record<number, number> = { 1: 60, 2: 20, 3: 32, 4: 12, 5: 45 }; // minutes free on each day from tomorrow
+    const s = fresh(); s.logs = []; s.days = {}; s.settings.offDutyMin = 120;
+    s.missions = [h('daily', 40, { bigGoal: true, insteadOf: 'swap' }), h('swap', 30, { bigGoal: true, everyDays: 7, notBefore: addDays(MON, 2) }), h('short', 10, { insteadOf: ['daily', 'swap'] })];
+    s.events = Object.entries(free).map(([d, f]) => ({ id: `e${d}`, title: 'Out', kind: 'event', date: addDays(MON, +d), start: 545 + f, end: 1300, travel: 0, meals: ['lunch', 'dinner'] })) as any;
+    for (const d of Object.keys(free)) s.days[addDays(MON, +d)] = { skipMeals: ['lunch', 'dinner'] };
+    const fc = forecast(s, NOW), got = [1, 2, 3, 4, 5].map((d) => layoutDay(s, fc, addDays(MON, d), NOW).filter((x) => x.missionId).map((x) => x.missionId).join());
+    expect(got).toEqual(['daily', 'short', 'swap', 'short', 'daily']);
+  });
   it('a routine in stages, swapped for another one once a week and never on Sunday', () => {
     const s = fresh(), h = (id: string, minutes: number, more: object) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'none', minutes, minLevel: 1, timeBox: true, days: [1, 2, 3, 4, 5, 6], ...more }) as any;
     s.logs = []; s.events = []; s.days = {}; s.missions = [h('one', 15, { notAfter: addDays(MON, 6), insteadOf: 'swap' }), h('two', 25, { notBefore: addDays(MON, 7), insteadOf: 'swap' }), h('swap', 30, { everyDays: 7, notBefore: addDays(MON, 3) })];

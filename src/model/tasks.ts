@@ -41,7 +41,9 @@ export function lastDone(s: State, id: string, before?: string): string | null {
   return d;
 }
 /** The floor: daily routines (not the longer forms), every day. */
-export const isFloor = (m: Mission) => m.kind === 'habit' && !m.notFloor && m.minLevel <= 4;
+export const isFloor = (m: Mission) => m.kind === 'habit' && !m.notFloor && !m.bigGoal && m.minLevel <= 4;
+/** The tasks this one stands in for. */
+export const standsFor = (m: Mission): string[] => (m.insteadOf ? [m.insteadOf].flat() : []);
 /** Habits due on a date (cadence and weekdays), floor or not. */
 export function habitsDue(s: State, date: string, last?: Map<string, string | null>, past = false): Mission[] {
   return s.missions.filter((m) => {
@@ -50,7 +52,7 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
     if (m.kind !== 'habit' || m.inMorning || m.atBedtime) return false;
     if ((m.notBefore && date < m.notBefore) || (m.notAfter && date > m.notAfter)) return false;
     // a stand-in is only due by itself when the task it stands in for isn't (the layout brings it in when that one doesn't fit)
-    if (m.insteadOf && habitsDue({ ...s, missions: s.missions.filter((x) => x.id === m.insteadOf && !x.insteadOf) }, date, last, past).length) return false;
+    if (m.insteadOf && habitsDue({ ...s, missions: s.missions.filter((x) => x.id !== m.id && standsFor(m).includes(x.id)) }, date, last, past).length) return false;
     if (m.untilDone && s.missions.some((x) => x.id === m.untilDone && x.kind === 'work' && (x.unitsLeft ?? 0) <= 0)) return false; // stops once that's done
     if (m.days && !m.days.includes(weekday(date))) return false;
     if (m.everyDays && m.everyDays > 1) { const ld = last ? last.get(m.id) ?? null : lastDone(s, m.id, date); if (ld && diffDays(ld, date) < m.everyDays) return false; }

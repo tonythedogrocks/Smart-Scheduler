@@ -53,7 +53,8 @@ export interface Mission {
   leisure?: boolean;       // daily downtime that's planned: ranked right after the big goals
   sessions?: number;       // whole sessions a week, on the days that spread them furthest apart (a missed one moves to another day)
   whole?: boolean;         // one unbroken block: when short tasks leave no gap long enough, they're arranged around it
-  insteadOf?: string;      // stands in for this other task on days it's due but isn't on the plan (no room, or skipped)
+  bigGoal?: boolean;       // habit ranked with the big goals, not in the floor
+  insteadOf?: string | string[]; // stands in for this other task (or any of these) on days it's due but isn't on the plan (no room, or skipped)
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   timeBox?: boolean;       // its length is the goal itself: planned as set, never scaled from timers
   untilDone?: string;      // habit: only until this task is finished (e.g. review until the exam)

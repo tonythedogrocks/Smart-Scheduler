@@ -5,7 +5,7 @@ import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successO
 import { choreComesUp, choreDue } from './chores';
 import type { Forecast, Must, Need } from './forecast';
 import { dayNeeds, lateTag, R, wt } from './needs';
-import { describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, nextLabels, rotationAt, round5, weeklyTarget } from './tasks';
+import { describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, nextLabels, rotationAt, round5, standsFor, weeklyTarget } from './tasks';
 
 /**
  * How a day gets planned. No levels: the whole free day is filled, most important work first.
@@ -46,16 +46,19 @@ export function planSig(s: State, date: string): string {
 export type DayPlan = PlanItem[] & { sleepShift?: number; sleepShiftFor?: string };
 
 const COUNT_DAYS = 7; // how many days ahead are counted from the real schedule; past that, the forecast's guess does
-const settledOf = new WeakMap<Forecast, { s: State; at: number; placed: Need[][] }>();
+const settledOf = new WeakMap<Forecast, { s: State; at: number; placed: Need[][]; laid: Set<string>[] }>();
 /** The forecast for a later day, counted from what the schedules before it really hold (not from the guess of what fits). */
 function settled(s: State, fc: Forecast, date: string, now: number): Forecast {
   const at = round5(minsOf(now)), kinds = new Map(s.missions.map((m) => [m.id, m.kind]));
   let had = settledOf.get(fc);
-  if (!had || had.s !== s || had.at !== at) settledOf.set(fc, had = { s, at, placed: [] });
-  const upTo = Math.min(diffDays(fc.today, date), COUNT_DAYS), from = (n: number) => (n ? { ...fc, days: fc.replan(had!.placed.slice(0, n)) } : fc);
-  for (let t = had.placed.length; t < upTo; t++) had.placed.push(layoutOn(s, from(t), addDays(fc.today, t), now)
-    .filter((i) => i.missionId && kinds.get(i.missionId) === 'work' && !i.done && !i.running)
+  if (!had || had.s !== s || had.at !== at) settledOf.set(fc, had = { s, at, placed: [], laid: [] });
+  const upTo = Math.min(diffDays(fc.today, date), COUNT_DAYS), from = (n: number) => (n ? { ...fc, days: fc.replan(had!.placed.slice(0, n)), laid: had!.laid.slice(0, n) } : fc);
+  for (let t = had.placed.length; t < upTo; t++) {
+    const plan = layoutOn(s, from(t), addDays(fc.today, t), now);
+    had.laid.push(new Set(plan.filter((i) => i.missionId).map((i) => i.missionId!)));
+    had.placed.push(plan.filter((i) => i.missionId && kinds.get(i.missionId) === 'work' && !i.done && !i.running)
     .map((i) => ({ missionId: i.missionId!, units: i.units || 0, min: i.end - i.start, baseMin: i.baseMin || 0, row: R.danger })));
+  }
   return from(upTo);
 }
 
@@ -148,11 +151,18 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
     }
     if (top) { plan = top.items; holds.push({ id: n.missionId, at: top.at }); }
   }
-  // what still isn't on the plan (no room, or skipped): its short stand-in goes in, at its own rank
-  const has = (id: string) => plan.some((i) => i.missionId === id);
-  const also = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && (!m.notAfter || date <= m.notAfter) && (!m.days || m.days.includes(weekday(date))) && !has(m.id) && !has(m.insteadOf)
-    && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && habitsDue(s, date).some((x) => x.id === m.insteadOf));
-  if (also.length) plan = layoutCore(s, fc, date, now, [], also, home);
+  // what still isn't on the plan (no room, or skipped): its stand-in goes in, at its own rank; if that doesn't fit either, its own stand-in
+  const has = (id: string) => plan.some((i) => i.missionId === id), also: Mission[] = [], due = new Set(needs.map((n) => n.missionId));
+  for (const id of s.days[date]?.skipped || []) due.add(id);
+  for (;;) {
+    const open = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && (!m.notAfter || date <= m.notAfter) && (!m.days || m.days.includes(weekday(date)))
+      && !also.includes(m) && !due.has(m.id) && !has(m.id) && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && standsFor(m).some((id) => due.has(id)) && !standsFor(m).some(has));
+    const next = open.filter((m) => !standsFor(m).some((id) => open.some((x) => x.id === id)));
+    if (!next.length) break;
+    also.push(...next);
+    const got = layoutCore(s, fc, date, now, holds, also, home);
+    plan = got.length ? got : layoutCore(s, fc, date, now, [], also, home);
+  }
   // a small habit moves into a gap FINAL SHOT and DANGER ZONE work can't use, when that makes room for more of it,
   // or when it would sit between two pieces of the same deadline work (what's done or running counts as a piece)
   const urgent = new Set(needs.filter((n) => (n.row === R.final || n.row === R.danger) && s.missions.some((m) => m.id === n.missionId && m.kind === 'work')).map((n) => n.missionId));
@@ -278,7 +288,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
 
   const sab = isRestDay(s, date);
   const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = dayNeeds(s, fc, date, run);
-  for (const m of also) needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: m.core ? R.core : R.floor });
+  for (const m of also) needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: m.bigGoal ? R.big : m.core ? R.core : R.floor });
 
   // ---- When: success odds for its kind of work at each time of day; one or two untested times a day to learn.
   const odds = successOdds(s, today);

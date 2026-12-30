@@ -92,10 +92,12 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
   };
   const add = (m: Mission, row: number, units: number, min: number) => { if (min >= 5 && units > 0 && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) needs.push({ missionId: m.id, units, min: Math.round(min), baseMin: m.kind === 'work' ? units * m.minutes : m.minutes, row }); };
   const last = new Map<string, string | null>();
-  if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (!(m.skipOn || []).includes(d) && !s.days[d]?.skipped?.includes(m.id) && habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id)) ld = d; last.set(m.id, ld); }
+  // (one that found no room on its day is due again the next)
+  if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (!(m.skipOn || []).includes(d) && !s.days[d]?.skipped?.includes(m.id) && habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id) && (!fc.laid?.[diffDays(today, d)] || fc.laid[diffDays(today, d)].has(m.id))) ld = d; last.set(m.id, ld); }
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
+    else if (m.bigGoal) { if (!sab) add(m, R.big, 1, unit(m)); }
     else if (m.leisure) { if (!sab) add(m, R.leisure, 1, unit(m)); }
     else if (isFloor(m)) { if (m.core) add(m, coreAbove(m) ? R.core : R.coreLow, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));

@@ -1,5 +1,6 @@
 import type { State, Mission } from './types';
-import { diffDays, weekStart, weekday } from './time';
+import { addDays, diffDays, weekStart, weekday } from './time';
+import { isRestDay } from './schedule';
 
 /** What a task is, how it's named, and when it's due. */
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -49,7 +50,7 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
   return s.missions.filter((m) => {
     // looking back: something dropped since then still took its time on that day
     if (m.archived && !(past && m.archivedAt && date < m.archivedAt)) return false;
-    if (m.kind !== 'habit' || m.inMorning || m.atBedtime) return false;
+    if (m.kind !== 'habit' || m.inMorning || m.atBedtime || m.addOnTo) return false;
     if ((m.notBefore && date < m.notBefore) || (m.notAfter && date > m.notAfter)) return false;
     // a stand-in is only due by itself when the task it stands in for isn't (the layout brings it in when that one doesn't fit)
     if (m.insteadOf && habitsDue({ ...s, missions: s.missions.filter((x) => x.id !== m.id && standsFor(m).includes(x.id)) }, date, last, past).length) return false;
@@ -58,6 +59,32 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
     if (m.everyDays && m.everyDays > 1) { const ld = last ? last.get(m.id) ?? null : lastDone(s, m.id, date); if (ld && diffDays(ld, date) < m.everyDays) return false; }
     return true;
   });
+}
+/** Whether a task done a set number of days a week (`perWeek`) is wanted on a date: weeks run Monday to Sunday, and the
+ * rest day only makes up for a missed one. The full task takes every day until its count is reached; a stand-in spreads
+ * its days out, and days the full task was done count too. `laid`: what the plan holds from `today` on. */
+export function perWeekDue(s: State, m: Mission, date: string, today: string, laid?: Set<string>[]): boolean {
+  const ids = [m.id, ...standsFor(m)], mon = addDays(date, -((weekday(date) + 6) % 7));
+  const from = m.notBefore && m.notBefore > mon ? m.notBefore : mon, per = Math.max(1, Math.round((m.perWeek! * (7 - diffDays(mon, from))) / 7));
+  let count = 0, before = s.logs.some((l) => ids.includes(l.missionId) && l.done && l.date === addDays(from, -1));
+  const wants = (d: string) => {
+    const left = per - count; if (left <= 0) return false;
+    if (!m.insteadOf || isRestDay(s, d) || !before) return true;
+    let after = 0; for (let x = addDays(d, 1); x < addDays(mon, 7); x = addDays(x, 1)) if (!isRestDay(s, x)) after++;
+    return after < 2 * left - 1; // the day after one: only when the days left can't hold the rest spread out
+  };
+  for (let d = from; d < date; d = addDays(d, 1)) {
+    const plan = d >= today ? laid?.[diffDays(today, d)] : undefined;
+    before = s.logs.some((l) => ids.includes(l.missionId) && l.done && l.date === d) || (plan ? ids.some((id) => plan.has(id)) : d >= today && wants(d));
+    if (before) count++;
+  }
+  return wants(date);
+}
+/** How a task done in blocks is split today: the way he started it, or its first choice; and how many blocks are done or running. */
+export function blocksOn(s: State, m: Mission, date: string, running?: { missionId: string; plannedMin: number }): { began: number; ways: [number, number][] } {
+  const got = [...s.logs.filter((l) => l.missionId === m.id && l.date === date && l.done), ...(running?.missionId === m.id ? [running] : [])];
+  const way = got.length ? m.blocks!.find(([, len]) => len === got[0].plannedMin) || m.blocks![0] : undefined;
+  return { began: got.length, ways: way ? [[Math.max(0, way[0] - got.length), way[1]]] : m.blocks! };
 }
 export const isBig = (m: Mission) => !!(m.guarantee?.length || m.pace || m.exShare);
 

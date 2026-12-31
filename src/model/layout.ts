@@ -5,7 +5,7 @@ import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successO
 import { choreComesUp, choreDue } from './chores';
 import type { Forecast, Must, Need } from './forecast';
 import { dayNeeds, lateTag, R, wt } from './needs';
-import { describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, nextLabels, rotationAt, round5, standsFor, weeklyTarget } from './tasks';
+import { blocksOn, describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, nextLabels, perWeekDue, rotationAt, round5, standsFor, weeklyTarget } from './tasks';
 
 /**
  * How a day gets planned. No levels: the whole free day is filled, most important work first.
@@ -156,7 +156,7 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
   for (const id of s.days[date]?.skipped || []) due.add(id);
   for (;;) {
     const open = s.missions.filter((m) => m.insteadOf && !m.archived && (!m.notBefore || date >= m.notBefore) && (!m.notAfter || date <= m.notAfter) && (!m.days || m.days.includes(weekday(date)))
-      && !also.includes(m) && !due.has(m.id) && !has(m.id) && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && standsFor(m).some((id) => due.has(id)) && !standsFor(m).some(has));
+      && (!m.perWeek || perWeekDue(s, m, date, fc.today, fc.laid)) && !also.includes(m) && !due.has(m.id) && !has(m.id) && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id) && standsFor(m).some((id) => due.has(id)) && !standsFor(m).some(has));
     const next = open.filter((m) => !standsFor(m).some((id) => open.some((x) => x.id === id)));
     if (!next.length) break;
     also.push(...next);
@@ -299,6 +299,14 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
   const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = dayNeeds(s, fc, date, run);
   for (const m of also) needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: m.bigGoal ? R.big : m.core ? R.core : R.floor });
 
+  // sessions he added to the day himself: they rank with the task they go with, and come after its first block
+  const addOns = (s.days[date]?.addOns || []).map((id) => byId.get(id)!).filter((m) => m?.addOnTo && !m.archived && run?.missionId !== m.id && !s.days[date]?.skipped?.includes(m.id) && !items.some((i) => i.missionId === m.id && i.done));
+  const hostIds = (m: Mission) => { const sub = also.filter((x) => m.addOnTo!.includes(x.id)).map((x) => x.id); return sub.length ? sub : m.addOnTo!; }; // (its stand-in, when that's what the day has)
+  const hosts = (m: Mission) => items.filter((i) => m.addOnTo!.includes(i.missionId!)).sort((a, b) => a.end - b.end);
+  for (const m of addOns) {
+    needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: needs.find((n) => hostIds(m).includes(n.missionId))?.row ?? R.floor });
+  }
+
   // ---- When: success odds for its kind of work at each time of day; one or two untested times a day to learn.
   const odds = successOdds(s, today);
   const typeOf = (m: Mission) => m.energy;
@@ -339,6 +347,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     const o = s.objectives.find((x) => x.id === m.objectiveId);
     if (o?.due === date) { const ex = eventsOn(s, date).filter((e) => e.kind === 'exam'); if (ex.length) hi = Math.min(hi, ...ex.map((e) => e.start - e.travel)); }
     for (const it of items) if (it.missionId && allDeps(m.id).has(it.missionId)) lo = Math.max(lo, it.end);
+    if (m.addOnTo) lo = Math.max(lo, hosts(m)[0]?.end ?? 1e9);
     return { forbid, lo, hi, outdoor: !!m.outdoor || ride };
   };
   const placeAt = (m: Mission, at: number, len: number, units: number, row: number) => {
@@ -388,6 +397,57 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     }
     return top;
   };
+  /** A task done in several blocks: all of them, as far apart as the free time allows (they touch only when they have to),
+   * with a session he added somewhere after the first. All or none, unless he already started today. */
+  const placeBlocks = (m: Mission, n: Need): boolean => {
+    const { began, ways } = blocksOn(s, m, date, run), L = limits(m), extra = addOns.find((x) => x.addOnTo!.includes(m.id) && !items.some((i) => i.missionId === x.id));
+    const lastEnd = Math.max(-1, ...items.filter((i) => i.missionId === m.id).map((i) => i.end));
+    const startsFor = (len: number) => slots.flatMap(([x, y]) => { const out: number[] = []; for (let a = round5(Math.max(x, L.lo)); a + len <= Math.min(y, L.hi); a += 5) if (!L.forbid.some(([f0, f1]) => a < f1 && f0 < a + len)) out.push(a); return out; });
+    /** Starts for these lengths in this order, with the gaps as even and as long as they go (short gaps cost the most). */
+    const spread = (lens: number[]): { at: number[]; cost: number } | null => {
+      const starts = lens.map(startsFor), cost: number[][] = [], from: number[][] = [], price = (gap: number) => 1 / (gap + 10);
+      for (let k = 0; k < lens.length; k++) {
+        cost.push([]); from.push([]);
+        starts[k].forEach((a, i) => {
+          let c = Infinity, f = -1;
+          if (!k) c = lastEnd >= 0 ? price(Math.max(0, a - lastEnd)) : 0;
+          else for (let j = 0; j < starts[k - 1].length; j++) {
+            const gap = a - starts[k - 1][j] - lens[k - 1]; if (gap < 0) break;
+            const x = cost[k - 1][j] + price(gap); if (x < c) { c = x; f = j; }
+          }
+          cost[k].push(c); from[k].push(f);
+        });
+      }
+      const last = cost[lens.length - 1]; let i = -1;
+      last?.forEach((c, j) => { if (c < Infinity && (i < 0 || c < last[i] - 1e-12)) i = j; });
+      if (i < 0) return null;
+      const out = { at: [] as number[], cost: last[i] };
+      for (let k = lens.length - 1; k >= 0; k--) { out.at.unshift(starts[k][i]); i = from[k][i]; }
+      return out;
+    };
+    const el = extra ? Math.round(unit(extra)) : 0;
+    const put = (count: number, len: number, withExtra: boolean): boolean => {
+      let top: { at: number[]; cost: number; j: number } | null = null;
+      for (let j = withExtra ? (began ? 0 : 1) : count; j <= count; j++) {
+        const lens = Array<number>(count).fill(len); if (withExtra) lens.splice(j, 0, el);
+        const got = spread(lens); if (got && (!top || got.cost < top.cost)) top = { ...got, j };
+      }
+      if (!top) return false;
+      const { at, j } = top;
+      at.forEach((a, k) => {
+        const mine = !(withExtra && k === j), t = mine ? m : extra!, l = mine ? len : el;
+        placeAt(t, a, l, 1, n.row); const it = items[items.length - 1]; if (mine) it.baseMin = len;
+      });
+      return true;
+    };
+    const go = (withExtra: boolean) => ways.some(([count, len]) => put(count, len, withExtra));
+    if (extra && go(true)) return true;
+    // no room for all of it with the added session: that takes the place of one block
+    if (extra && ways.some(([count, len]) => count > 1 && put(count - 1, len, true))) return true;
+    if (go(false)) return true;
+    if (began) for (let count = ways[0][0] - 1; count > 0; count--) if (put(count, ways[0][1], !!extra) || put(count, ways[0][1], false)) return true;
+    return false;
+  };
   // regret: how much a task loses if it can't have its best time of day
   const regret = (n: Need) => { const m = byId.get(n.missionId)!; const r = openBuckets.map((b) => odds.rate(typeOf(m), b)).sort((a, b) => b - a); return (r[0] || 0) - (r[1] ?? 0); };
   const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
@@ -399,10 +459,12 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
   }
   let chores = false; // chore steps are due-today work: on the clock right after FINAL SHOT work
   while (queue.length) {
-    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : [])].every((d) => !queue.some((q) => q.missionId === d))));
+    const i = Math.max(0, queue.findIndex((n) => [...allDeps(n.missionId), ...(byId.get(n.missionId)?.withTrip ? [byId.get(n.missionId)!.withTrip!] : []), ...(byId.get(n.missionId)?.rightAfter ? [byId.get(n.missionId)!.rightAfter!] : []), ...(byId.get(n.missionId)?.addOnTo ? hostIds(byId.get(n.missionId)!) : [])].every((d) => !queue.some((q) => q.missionId === d))));
     let n = queue.splice(i, 1)[0];
     if (!chores && n.row > R.final) { placeChores(); chores = true; }
     const m = byId.get(n.missionId)!;
+    if (m.blocks) { if (!placeBlocks(m, n)) unplaced.add(m.id); continue; }
+    if (m.addOnTo && items.some((i) => i.missionId === m.id)) continue; // went in with the blocks
     if ([...allDeps(m.id)].some((d) => unplaced.has(d))) { unplaced.add(m.id); continue; }
     // DANGER ZONE and FINAL SHOT work takes the earliest time it can, splitting across gaps (15 min or more),
     // so no gap ahead of it is left to lower-ranked tasks
@@ -512,7 +574,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     }
     pre.set(m.id, k);
   }
-  joinTouching(items, (id) => byId.get(id)?.kind === 'work'); // pieces of the same work join across empty time under 20 min
+  joinTouching(items, (id) => byId.get(id)?.kind === 'work', (id) => !!byId.get(id)?.blocks); // pieces of the same work join across empty time under 20 min
   rename(pre);
   const out = finish(items, isToday, nowMin);
   (out as any).missing = [...new Set(needs.filter((n) => n.row <= R.danger && !items.some((i) => i.missionId === n.missionId)).map((n) => n.missionId))];
@@ -571,8 +633,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
 }
 
 /** Pieces of the same task that ended up back to back are one block (nothing else in between). */
-export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[], work?: (id: string) => boolean) {
-  const open = (x: (typeof items)[number]) => !!x.missionId && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
+export function joinTouching(items: { key: string; kind?: string; missionId?: string; start: number; end: number; units?: number; min?: number; baseMin?: number; step?: number; done?: boolean; running?: boolean; must?: PlanItem['must'] }[], work?: (id: string) => boolean, apart?: (id: string) => boolean) {
+  const open = (x: (typeof items)[number]) => !!x.missionId && !apart?.(x.missionId) && !x.done && !x.running && x.step === undefined && x.kind !== 'fixed';
   for (const a of [...items].sort((x, y) => x.start - y.start)) {
     if (!items.includes(a) || !open(a)) continue;
     let reach = a.end; // where its last piece really ended: joining closes the small gaps, so the joined block ends sooner

@@ -165,7 +165,7 @@ export const actions = {
           for (let end = added.end, o = nextPiece(s, date, pl.items.filter((x) => x !== added), m0.id, end); o; o = nextPiece(s, date, pl.items.filter((x) => x !== added && x.start >= end), m0.id, end)) {
             const len = o.end - o.start; o.start = end; o.end = end += len;
           }
-          joinTouching(pl.items);
+          joinTouching(pl.items, undefined, (x) => !!s.missions.find((y) => y.id === x)?.blocks);
           pl.items.sort((a, b) => a.start - b.start);
         }
         return;
@@ -278,6 +278,14 @@ export const actions = {
       d.skipped = [...new Set([...(d.skipped || []), missionId])];
       d.misses = [...(d.misses || []), { m: missionId, at, skip: true }].slice(-40);
       if (d.plan) d.plan = { ...d.plan, sig: '', items: d.plan.items.filter((x) => x.missionId !== missionId) };
+    });
+  },
+  /** Add a session to a day, or take it off again (see `addOnTo`). */
+  toggleAddOn(date: string, id: string) {
+    mutate((s) => {
+      const d = (s.days[date] ||= {}), on = d.addOns?.includes(id) && !d.skipped?.includes(id);
+      d.addOns = [...(d.addOns || []).filter((x) => x !== id), ...(on ? [] : [id])];
+      if (d.skipped?.includes(id)) d.skipped = d.skipped.filter((x) => x !== id);
     });
   },
   /** A planned block passed without being started: note it (the app learns from it), then the day re-plans. */

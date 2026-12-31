@@ -580,4 +580,34 @@ describe('living through a day', () => {
     const l = layoutDay(s, fc, MON, on(MON, 480)), h = l.find((x) => x.missionId === 'small')!, work = l.filter((x) => x.missionId === 'exam-steps').reduce((a, x) => a + x.units!, 0);
     expect(work).toBe(3); expect(h.start).toBeGreaterThanOrEqual(740);
   });
+  it('several blocks a day go far apart, or the short stand-in on its days; an added session comes after the first block', () => {
+    const mk = (busy: [number, number][] = [], patch: any = {}, date = MON) => {
+      const s = fresh(), h = (id: string, minutes: number, x: any) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'mental', minutes, minLevel: 1, timeBox: true, ...x });
+      s.logs = []; s.days = { [date]: patch };
+      s.missions = [h('full', 180, { blocks: [[4, 45], [5, 36]], perWeek: 6 }), h('short', 15, { core: true, insteadOf: 'full', perWeek: 4 }), h('learn', 30, { addOnTo: ['full', 'short'] })] as any;
+      s.events = busy.map(([a, b]) => ({ id: `e${a}`, title: 'Out', kind: 'event', date, start: a, end: b, travel: 0 })) as any;
+      return s;
+    };
+    const all = tasks(plan(mk())), gaps = all.slice(1).map((x, i) => x.start - all[i].end);
+    expect(all.map((x) => x.end - x.start)).toEqual([45, 45, 45, 45]); expect(Math.min(...gaps)).toBeGreaterThan(60);
+    expect(all.every((x) => x.baseMin === 45)).toBe(true);
+    const added = plan(mk([], { addOns: ['learn'] })), t = tasks(added);
+    expect(t.filter((x) => x.missionId === 'full').length).toBe(4); expect(t.findIndex((x) => x.missionId === 'learn')).toBeGreaterThan(0); expect(overlaps(added)).toBe(false);
+    const out: [number, number][] = [[600, 1400]];
+    expect(tasks(plan(mk(out))).map((x) => x.missionId)).toEqual(['short']);
+    expect(tasks(plan(mk(out, { addOns: ['learn'], skipMeals: ['lunch', 'dinner'] }))).map((x) => x.missionId)).toEqual(['short', 'learn']);
+    // on a short day it keeps the short one's place, above deadline work
+    const dl = mk([[600, 1300]], { addOns: ['learn'], skipMeals: ['lunch', 'dinner'] }); dl.missions.push({ ...fresh().missions.find((x) => x.id === 'exam-steps')!, after: undefined, labels: undefined, unitsLeft: 200 } as any);
+    expect(tasks(plan(dl)).map((x) => x.missionId)).toEqual(expect.arrayContaining(['short', 'learn', 'exam-steps']));
+    // one done: the other three are left, and stay even when only some of them still fit
+    const s = mk(); s.logs = [{ id: 'l', missionId: 'full', date: MON, start: at(MON + 'T09:00'), end: at(MON + 'T09:45'), plannedMin: 45, units: 1, done: true }];
+    expect(tasks(plan(s, MON, at(MON + 'T09:50'))).length).toBe(3);
+    // the week: six full days, the rest day off; short ones on four days, spread out
+    const week = Array.from({ length: 7 }, (_, i) => addDays(MON, i)), ids = (st: State) => week.map((d) => tasks(plan(st, d))[0]?.missionId || '');
+    expect(ids(mk())).toEqual(['full', 'full', 'full', 'full', 'full', 'full', '']);
+    const low = mk(); low.settings.dishDays = []; low.events = week.map((d) => ({ id: d, title: 'Out', kind: 'event', date: d, start: 600, end: 1400, travel: 0 })) as any;
+    expect(ids(low)).toEqual(['short', 'short', '', 'short', '', 'short', '']);
+    const miss = mk(); miss.events = [{ id: 'w', title: 'Out', kind: 'event', date: week[2], start: 600, end: 1400, travel: 0 }] as any;
+    expect(ids(miss)[6]).toBe('full');
+  });
 });

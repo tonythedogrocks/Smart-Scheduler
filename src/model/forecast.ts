@@ -39,7 +39,7 @@ const workIds = (s: State) => new Set(s.missions.filter((m) => m.kind !== 'habit
 /** Usable free minutes in a day (gaps of 15 min or more, with breaks between blocks). */
 const freeMinOn = (s: State, date: string, from = 0) => freeSlots(fixedBlocks(s, date), from).reduce((a, [x, y]) => a + (y - x >= 15 ? (y - x) * 60 / (60 + (s.settings.breakMin ?? 10)) : 0), 0);
 /** Share of a day's free time used for routines (the floor and what's due). */
-const floorMinOn = (s: State, date: string) => habitsDue(s, date, undefined, true).filter((m) => isFloor(m) || m.notFloor).reduce((a, m) => a + m.minutes * factor(s, m.id), 0);
+const floorMinOn = (s: State, date: string) => habitsDue(s, date, undefined, true).filter((m) => isFloor(m) || m.notFloor).reduce((a, m) => a + (m.blocks ? s.logs.filter((l) => l.missionId === m.id && l.date === date).reduce((x, l) => x + logMin(l), 0) : m.minutes * factor(s, m.id)), 0);
 const PRIOR_SHARE = 0.5;
 
 /**

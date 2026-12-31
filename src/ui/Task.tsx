@@ -13,9 +13,12 @@ export function TaskActions({ p, day }: { p: PanelVM; day: DayVM }) {
   const mine = !!run && run.missionId === p.missionId && run.step === p.step && !p.done;
   const mission = s.missions.find((m) => m.id === p.missionId);
   const success = (p.done || flash) && !mine;
+  const add = p.step === undefined && p.date >= day.today ? s.missions.find((m) => m.addOnTo?.includes(p.missionId!) && !m.archived && run?.missionId !== m.id && !s.logs.some((l) => l.missionId === m.id && l.date === p.date && l.done)) : undefined;
+  const added = !!add && !!s.days[p.date]?.addOns?.includes(add.id) && !s.days[p.date]?.skipped?.includes(add.id);
   const nextUp = day.isToday ? nextAfter(day.items, p.key) : null;
   return (
     <>
+      {add && <button type="button" class={`small${added ? ' on' : ''}`} aria-pressed={added} onClick={() => actions.toggleAddOn(p.date, add.id)}>{added ? `${add.title} added (${add.minutes} min)` : `Add ${add.title} (${add.minutes} min)`}</button>}
       {mission?.form === 'measure' && !p.done && !flash && <Measure />}
       {mission?.form !== 'measure' && !success && !mine && (
         <>

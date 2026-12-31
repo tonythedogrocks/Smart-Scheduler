@@ -56,6 +56,9 @@ export interface Mission {
   whole?: boolean;         // one unbroken block: when short tasks leave no gap long enough, they're arranged around it
   bigGoal?: boolean;       // habit ranked with the big goals, not in the floor
   insteadOf?: string | string[]; // stands in for this other task (or any of these) on days it's due but isn't on the plan (no room, or skipped)
+  blocks?: [number, number][]; // habit done in several separate blocks a day, as far apart as they go: [how many, minutes each], in order of preference
+  perWeek?: number;        // days a week it's done (Monday to Sunday, the rest day only to make up for a missed one); a stand-in counts the full task's days too
+  addOnTo?: string[];      // a session he adds to a day himself, by a button on these tasks: comes after the first block of one of them
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   timeBox?: boolean;       // its length is the goal itself: planned as set, never scaled from timers
   untilDone?: string;      // habit: only until this task is finished (e.g. review until the exam)
@@ -125,6 +128,7 @@ export interface DayRec {
   dishes?: Partial<Record<'lunch' | 'dinner', { start: number; end?: number }>>; // dishes he timed (timestamps)
   bedtime?: { start: number; end?: number; with?: string[] }; // the bedtime routine he timed (timestamps), and which extras it had
   ate?: Partial<Record<'lunch' | 'dinner', { at: number; big?: boolean; end?: number }>>; // confirmed meals: start (minutes from midnight), whether it was large, and end: when he tapped done eating
+  addOns?: string[];       // sessions he added to this day (see addOnTo)
   skipped?: string[];      // tasks he skipped for the day: off the plan until tomorrow
   misses?: { m: string; at: number; skip?: boolean }[]; // planned blocks that passed unstarted, or that he skipped
   plan?: { sig: string; items: PlanSnap[]; know?: number }; // today's plan once the day has started: kept until something real changes or a block is missed

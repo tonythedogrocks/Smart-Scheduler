@@ -3,7 +3,7 @@ import { addDays, diffDays, weekStart } from './time';
 import { fixedBlocks, freeSlots, isRestDay } from './schedule';
 import { exerciseCeiling, exerciseMinWeek, factor, isExercise } from './learn';
 import type { Forecast, Must, Need } from './forecast';
-import { habitsDue, isBig, isFloor, lastDone, logMin, weeklyTarget } from './tasks';
+import { blocksOn, habitsDue, isBig, isFloor, lastDone, logMin, perWeekDue, standsFor, weeklyTarget } from './tasks';
 
 /** The ranking, most important first. */
 export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, big: 8, leisure: 9, ahead: 10, minor: 11, extra: 12 };
@@ -95,6 +95,12 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
   // (one that found no room on its day is due again the next)
   if (!isToday) for (const m of s.missions) if (m.kind === 'habit' && m.everyDays) { let ld = lastDone(s, m.id); for (let d = today; d < date; d = addDays(d, 1)) if (!(m.skipOn || []).includes(d) && !s.days[d]?.skipped?.includes(m.id) && habitsDue(s, d, new Map([[m.id, ld]])).some((x) => x.id === m.id) && (!fc.laid?.[diffDays(today, d)] || fc.laid[diffDays(today, d)].has(m.id))) ld = d; last.set(m.id, ld); }
   for (const m of habitsDue(s, date, isToday ? undefined : last)) {
+    if (m.perWeek && !perWeekDue(s, m, date, today, fc.laid)) continue;
+    if (m.blocks) { // several blocks a day: what's left of them (none once its stand-in is done)
+      const { began, ways: [[left, len]] } = blocksOn(s, m, date, run), other = s.missions.some((x) => standsFor(x).includes(m.id) && (doneToday(x.id).length || run?.missionId === x.id));
+      if (left && !(other && !began) && (!sab || m.perWeek)) add(m, m.bigGoal ? R.big : m.core ? R.core : R.floor, 1, left * len);
+      continue;
+    }
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
     else if (m.bigGoal) { if (!sab) add(m, R.big, 1, unit(m)); }

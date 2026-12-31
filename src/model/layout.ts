@@ -247,6 +247,15 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
 
   let slots = freeSlots(fixed, round5(nowMin));
   const carve = (a: number, len: number) => { slots = slots.flatMap(([x, y]) => (y <= a || x >= a + len ? [[x, y]] : [[x, a], [a + len, y]].filter(([p, q]) => q - p >= 5)) as [number, number][]); };
+  /** Try something with Off Duty's free time open too; what's left of it closes again right after (only FINAL SHOT work may use it). */
+  const offB = fixed.find((b) => b.kind === 'offduty');
+  let offFree: [number, number][] = offB && offB.end - Math.max(offB.start, round5(nowMin)) >= 5 ? [[Math.max(offB.start, round5(nowMin)), offB.end]] : [];
+  const inOffDuty = <T,>(go: () => T): T => {
+    slots = [...slots, ...offFree];
+    const out = go(), inside = ([x, y]: [number, number]) => !!offB && x >= offB.start && y <= offB.end;
+    offFree = slots.filter(inside); slots = slots.filter((x) => !inside(x));
+    return out;
+  };
   const open = isToday ? s.days[date]?.open : undefined;
   if (open) carve(open[0], open[1] - open[0]);
   const used = new Map<string, number>(); // units/blocks already on the clock today, for naming the next ones
@@ -426,8 +435,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     let got = best(m, n.min, n.row);
     // FINAL SHOT work that doesn't fit anywhere else may take Off Duty time
     if (!got && n.row === R.final) {
-      const off = fixed.find((b) => b.kind === 'offduty');
-      if (off) { const keep = slots; slots = [...slots, [Math.max(off.start, round5(nowMin)), off.end] as [number, number]]; got = best(m, n.min, n.row); if (!got) slots = keep; }
+      got = inOffDuty(() => { const g = best(m, n.min, n.row); if (g) placeAt(m, g.a, n.min, n.units, n.row); return g; });
+      if (got) continue;
     }
     // still no room: move one task already on the clock to another time, if that's what lets this one fit
     if (!got && n.row <= R.danger) {
@@ -459,7 +468,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
     const per = n.min / n.units;
     while (left > 0) {
       let ok = false;
-      for (let u = left; u >= 1 && u * per >= 15; u--) { const g = best(m, Math.round(u * per), n.row); if (g) { placeAt(m, g.a, Math.round(u * per), u, n.row); left -= u; ok = true; break; } }
+      const piece = () => { for (let u = left; u >= 1 && u * per >= 15; u--) { const g = best(m, Math.round(u * per), n.row); if (g) { placeAt(m, g.a, Math.round(u * per), u, n.row); left -= u; return true; } } return false; };
+      ok = piece() || (n.row === R.final && inOffDuty(piece));
       if (!ok) break;
     }
     if (left > 0) unplaced.add(m.id);

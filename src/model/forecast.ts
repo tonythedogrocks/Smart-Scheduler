@@ -249,7 +249,17 @@ export function forecast(s: State, now: number): Forecast {
   }
   const real = simulate('real'), bestSim = simulate('best'), max = simulate('max');
   for (const o of deadlineObjs) if (diffDays(today, o.due!) <= H && late(bestSim, o)) pushAll.add(o.id);
-  const plan = simulate('plan');
+  let plan = simulate('plan');
+  // today's plan leaves Off Duty alone; when a deadline can only still be made by using it today, the plan counts it too
+  {
+    const u = new Map(units0), dn = new Map(done0);
+    for (const n of plan.alloc[0] || []) { u.set(n.missionId, Math.max(0, (u.get(n.missionId) || 0) - n.units)); if (!u.get(n.missionId)) dn.set(n.missionId, 0); }
+    const missed = deadlineObjs.filter((o) => diffDays(today, o.due!) <= H && !late(max, o));
+    if (missed.length && days[0].max > days[0].free) {
+      const rest = simulate('max', 1, u, dn);
+      if (missed.some((o) => late(rest, o))) { days[0].free = days[0].max; plan = simulate('plan'); }
+    }
+  }
   const landing: Record<string, string | null> = {};
   const warns: Warn[] = [];
   for (const o of objs) {

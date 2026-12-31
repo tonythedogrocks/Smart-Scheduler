@@ -531,6 +531,14 @@ describe('living through a day', () => {
     expect(even).toBeLessThan(early);
     expect(run(true, true).days).toEqual(run(true).days);
   });
+  it('the last evening before a deadline may use Off Duty for it, and only for it', () => {
+    const s = fresh(); s.logs = []; s.days = {}; const w = (id: string, minutes: number, more: object) => ({ id, objectiveId: 'x', title: id, kind: 'work', energy: 'mental', minutes, minLevel: 1, unitsLeft: 1, unitsTotal: 1, maxBlockUnits: 4, ...more }) as any;
+    s.updatedAt = 2; s.objectives = [{ id: 'x', skillId: '', title: 'X', sub: '', status: '', target: '', due: MON }];
+    s.missions = [w('study', 30, { unitsLeft: 2, unitsTotal: 2 }), w('send', 15, { after: ['study'] }), { id: 'habit', objectiveId: '', title: 'habit', kind: 'habit', energy: 'none', minutes: 15, minLevel: 1, core: true } as any];
+    const now = +new Date(`${MON}T20:50`), plan = layoutDay(s, forecast(s, now), MON, now), ids = plan.filter((i) => i.missionId && !i.done), off = plan.find((i) => i.block?.kind === 'offduty')!;
+    expect(ids.find((i) => i.missionId === 'send')!.start).toBeGreaterThanOrEqual(off.start);
+    expect(ids.filter((i) => i.missionId === 'habit' && i.end > off.start && i.start < off.end)).toEqual([]);
+  });
   it('a daily goal has a short stand-in in the floor; its weekly swap has none, and moves to the next day it fits', () => {
     const h = (id: string, minutes: number, more: object) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'none', minutes, minLevel: 1, timeBox: true, days: [1, 2, 3, 4, 5, 6], ...more }) as any;
     const free: Record<number, number> = { 1: 60, 2: 20, 3: 32, 4: 12, 5: 45 }; // minutes free on each day from tomorrow

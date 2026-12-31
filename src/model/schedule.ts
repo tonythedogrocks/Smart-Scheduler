@@ -306,7 +306,7 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
     const fed = Math.max(dinnerEnd > 0 ? dinnerEnd : Math.max(lunchEnd, morningEnd, back), ...out.filter((b) => b.key.startsWith('f:dishes')).map((b) => b.end));
     const at = (from: number, len: number) => { let t = from; for (let b; (b = busy.find(([x, y]) => overlaps(t, t + len, x, y))); ) t = b[1]; return t; };
     const timed = day.bedtime, on = (t: number) => minsOf(t) + (dateOf(t) > date ? 1440 : 0); // (it can run past midnight)
-    const plan = routineMin(s, date), r = timed ? on(timed.start) : at(Math.max(fed, back, home), plan);
+    const plan = routineMin(s, date), r = timed ? on(timed.start) : at(Math.max(fed, back, home, day.bedFrom ?? 0), plan);
     const len = timed?.end !== undefined ? Math.max(1, on(timed.end) - r) : plan;
     out.push({ key: 'f:bed', start: r, end: r + len, title: 'Bedtime routine', sub: `${len} min`, detail, kind: 'routine', blocking: true });
     inBed = Math.max(prep, r + len);

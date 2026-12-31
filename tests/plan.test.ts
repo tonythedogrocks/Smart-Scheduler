@@ -580,6 +580,12 @@ describe('living through a day', () => {
     const l = layoutDay(s, fc, MON, on(MON, 480)), h = l.find((x) => x.missionId === 'small')!, work = l.filter((x) => x.missionId === 'exam-steps').reduce((a, x) => a + x.units!, 0);
     expect(work).toBe(3); expect(h.start).toBeGreaterThanOrEqual(740);
   });
+  it('the bedtime routine can be held until a set time for one day', () => {
+    const s = fresh(); s.settings.nights = { from: MON, need: 490, awake: 20, fall: 10, settle: 20, cap: 810, earlier: 60, later: 120, workoutGap: 240, routine: 15 } as any;
+    const bed = (x: State) => fixedBlocks(x, MON).find((b) => b.key === 'f:bed')!.start, was = bed(s), sleep = (x: State) => fixedBlocks(x, MON).find((b) => b.key === 'f:sleep')!.start, night = sleep(s);
+    s.days[MON] = { ...s.days[MON], bedFrom: was + 60 };
+    expect(bed(s)).toBe(was + 60); expect(sleep(s)).toBe(night);
+  });
   it('several blocks a day go far apart, or the short stand-in on its days; an added session comes after the first block', () => {
     const mk = (busy: [number, number][] = [], patch: any = {}, date = MON) => {
       const s = fresh(), h = (id: string, minutes: number, x: any) => ({ id, objectiveId: '', title: id, kind: 'habit', energy: 'mental', minutes, minLevel: 1, timeBox: true, ...x });

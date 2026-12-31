@@ -118,6 +118,7 @@ export interface DayRec {
   alarm?: number;          // this morning's alarm, set by hand: the nights around it ease toward it (minutes from midnight)
   slept?: number;          // minutes actually asleep the night that ended this morning, when known
   sleepShift?: number;     // tonight's bedtime (and tomorrow's wake-up) moved this many minutes later
+  bedFrom?: number;        // this day only: the bedtime routine waits until this time (minutes from midnight)
   sleepShiftFor?: string;  // what it was moved for
   open?: [number, number]; // time won by finishing early: a re-plan today leaves it free (minutes from midnight)
   notBefore?: Record<string, number>; // this day only: a task can't start before this time (minutes from midnight)

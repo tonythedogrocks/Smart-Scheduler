@@ -116,9 +116,9 @@ export function forecast(s: State, now: number): Forecast {
     let floor = 0, goals = 0;
     for (const m of habitsDue(s, date, last)) {
       if (t === 0 && s.logs.some((l) => l.missionId === m.id && l.date === date && l.done)) continue;
-      // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not leisure,
-      // not the rest of the floor, and not anything skipped that day)
-      if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !m.leisure && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) floor += unit(m);
+      // only what ranks above deadline work takes from its time: due today, fitness and the core floor (not
+      // the rest of the floor, and not anything skipped that day)
+      if ((m.notFloor || m.fitness || (isFloor(m) && m.core)) && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) floor += unit(m);
       if (m.bigGoal && !sab) goals += unit(m);
       if (m.everyDays && !(m.skipOn || []).includes(date) && !s.days[date]?.skipped?.includes(m.id)) last.set(m.id, date);
     }

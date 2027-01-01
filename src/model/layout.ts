@@ -12,7 +12,7 @@ import { blocksOn, describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, n
  *
  * What (the ranking):
  *   see R below: FINAL SHOT, due today, fitness, core floor, DANGER ZONE, deadline work, the rest of the floor,
- *   big goals up to their weekly targets, leisure, getting ahead, smaller goals, anything beyond targets.
+ *   big goals up to their weekly targets, weekly lists, smaller goals, getting ahead, anything beyond targets.
  * How much he really gets done (learned from what he marks) paces the deadlines and drives the warnings.
  * When: each task goes where tasks like it most often get done (time of day x energy type), the most important first.
  */

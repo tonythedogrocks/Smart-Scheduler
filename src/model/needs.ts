@@ -6,8 +6,8 @@ import type { Forecast, Must, Need } from './forecast';
 import { blocksOn, habitsDue, isBig, isFloor, ladderDue, lastDone, logMin, perWeekDue, standsFor, weeklyTarget } from './tasks';
 
 /** The ranking, most important first. */
-export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, aimUp: 7.5, big: 8, list: 8.5, leisure: 9, ahead: 10, minor: 11, extra: 12 };
-const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 8, 2];
+export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, aimUp: 7.5, big: 8, list: 8.5, minor: 9, ahead: 10, extra: 11 };
+const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 2];
 export const wt = (row: number) => WEIGHT[row] ?? (WEIGHT[Math.floor(row)] + WEIGHT[Math.ceil(row)]) / 2;
 
 /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
@@ -104,7 +104,6 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
     if (doneToday(m.id).length || run?.missionId === m.id) continue;
     if (m.fitness) add(m, R.fit, 1, unit(m));
     else if (m.bigGoal) { if (!sab) add(m, R.big, 1, unit(m)); }
-    else if (m.leisure) { if (!sab) add(m, R.leisure, 1, unit(m)); }
     else if (isFloor(m)) { if (m.core) add(m, coreAbove(m) ? R.core : R.coreLow, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }

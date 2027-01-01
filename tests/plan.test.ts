@@ -656,4 +656,13 @@ describe('living through a day', () => {
     expect(fixedBlocks(s, week[0]).filter((b) => b.key.startsWith('f:work')).reduce((a, b) => a + b.end - b.start, 0)).toBe(held(s)[0]);
     s.settings.work.known = [mon]; expect(held(s).every((x) => !x)).toBe(true);
   });
+  it('steady deadlines done one after another share the time to the same due date', () => {
+    const min = (chain: boolean) => {
+      const s = fresh(); s.logs = []; s.days = {}; s.events = [];
+      const o = (id: string) => ({ id, skillId: '', title: id, sub: '', status: '', target: '', due: addDays(MON, 40), steady: true }), m = (id: string, more: object = {}) => ({ id, objectiveId: id, title: id, kind: 'work', energy: 'mental', minutes: 10, minLevel: 1, unitsLeft: 90, unitsTotal: 90, ...more }) as any;
+      s.objectives = [o('a'), ...(chain ? [o('b')] : [])]; s.missions = [m('a'), ...(chain ? [m('b', { afterNoWait: ['a'] })] : [])];
+      const f = forecast(s, NOW); return f.days.slice(1, 6).flatMap((d) => d.needs).filter((n) => n.row === 3).reduce((a, n) => a + n.min, 0);
+    };
+    expect(min(true) / min(false)).toBeGreaterThan(1.7); expect(min(true) / min(false)).toBeLessThan(2.3);
+  });
 });

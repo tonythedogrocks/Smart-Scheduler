@@ -154,6 +154,14 @@ export function forecast(s: State, now: number): Forecast {
   const workLeft = (o: Objective) => live.filter((m) => m.objectiveId === o.id && isDeadlineWork(m)).reduce((x, m) => x + (units0.get(m.id) || 0) * unit(m), 0);
   const order = [...deadlineObjs].sort((a, b) => a.due!.localeCompare(b.due!) || workLeft(a) - workLeft(b) || safeOf(a, 0) - safeOf(b, 0));
 
+  // what can only start once a steady deadline's work is done (directly or further down the line): it shares the time to its own due date
+  const nextOf = new Map<string, string[]>(), sharesWith = new Map<string, Objective[]>();
+  for (const o of deadlineObjs) nextOf.set(o.id, [...new Set(live.filter((m) => isDeadlineWork(m) && m.objectiveId !== o.id && [...(m.after || []), ...(m.afterNoWait || [])].some((a) => byId.get(a)?.objectiveId === o.id)).map((m) => m.objectiveId))]);
+  for (const o of deadlineObjs) if (o.steady) {
+    const all = new Set<string>(), add = (id: string) => { for (const x of nextOf.get(id) || []) if (x !== o.id && !all.has(x)) { all.add(x); add(x); } };
+    add(o.id); sharesWith.set(o.id, deadlineObjs.filter((x) => all.has(x.id)));
+  }
+
   /**
    * Walk forward day by day. mode 'real': each day gets what he usually does, in ranking order (deadline pace first,
    * then the big goals' share, then the buffer). 'plan': the whole free day. 'max': every free minute to deadlines.
@@ -170,6 +178,7 @@ export function forecast(s: State, now: number): Forecast {
       const d = days[t], out: Need[] = [], usedBy = new Map<string, number>();
       let left = d.sab && mode !== 'max' ? Math.min(sunCap, mode === 'real' ? d.sabReal : mode === 'best' ? d.sabBest : d.sabFree) : mode === 'real' ? d.real : mode === 'best' ? d.best : mode === 'max' ? d.max : d.free;
       const give = (o: Objective, amount: number, row: number) => {
+        if (o.steady && !(workOf.get(o.id) || []).some(({ m }) => (units.get(m.id) || 0) > 0 && available(m, t))) return; // can't start yet: nothing builds up
         let ow = Math.min(remaining(o.id), (owed.get(o.id + row) || 0) + amount);
         for (let progressed = true; progressed;) {
           progressed = false;
@@ -191,8 +200,13 @@ export function forecast(s: State, now: number): Forecast {
         }
         owed.set(o.id + row, Math.max(0, ow));
       };
-      const paceShare = (o: Objective, extra: number) => {
-        const safe = safeOf(o, extra), rem = remaining(o.id);
+      const paceShare = (o: Objective, extra: number): number => {
+        const line = sharesWith.get(o.id); if (!line?.length) return shareBy(o, remaining(o.id), safeOf(o, extra));
+        if (remaining(o.id) <= 0) return 0;
+        // the whole line of work ahead has to fit: the pace is set by whichever due date asks the most
+        return Math.max(...[o, ...line].map((x) => shareBy(o, remaining(o.id) + line.filter((y) => y.due! <= x.due!).reduce((a, y) => a + remaining(y.id), 0), safeOf(x, extra))));
+      };
+      const shareBy = (o: Objective, rem: number, safe: number) => {
         if (rem <= 0) return 0;
         if (t >= safe) return rem;
         let denom = 0;

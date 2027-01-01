@@ -10,22 +10,11 @@ export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, d
 const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 2];
 export const wt = (row: number) => WEIGHT[row] ?? WEIGHT[Math.floor(row)] + (WEIGHT[Math.ceil(row)] - WEIGHT[Math.floor(row)]) * (row % 1);
 
-/** Whether a deadline that can only start after this work is done (directly or further down the line) misses at his usual pace. */
-function holdsUpLate(s: State, fc: Forecast, m: Mission): boolean {
-  const open = s.missions.filter((x) => !x.archived && x.kind === 'work' && !x.errand && (x.unitsLeft ?? 0) > 0), seen = new Set([m.objectiveId]);
-  for (let grew = true; grew;) {
-    grew = false;
-    const ids = new Set(open.filter((x) => seen.has(x.objectiveId)).map((x) => x.id));
-    for (const x of open) if (!seen.has(x.objectiveId) && [...(x.after || []), ...(x.afterNoWait || [])].some((a) => ids.has(a))) { seen.add(x.objectiveId); grew = true; }
-  }
-  return [...seen].some((id) => fc.lateIds.includes(id));
-}
-
 /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
 export function lateTag(s: State, fc: Forecast, id: string): Must | undefined {
   const m = s.missions.find((x) => x.id === id); if (!m || m.kind !== 'work' || m.errand) return undefined;
   const ids = [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)];
-  return ids.some((x) => fc.dangerIds.includes(x)) ? 'danger' : ids.some((x) => fc.lateIds.includes(x)) || holdsUpLate(s, fc, m) ? 'caution' : undefined;
+  return ids.some((x) => fc.dangerIds.includes(x)) ? 'danger' : ids.some((x) => fc.lateIds.includes(x)) ? 'caution' : undefined;
 }
 
 /** What a day needs, each with its place in the ranking (R), and what can fill the time left over. */
@@ -133,7 +122,7 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
   // deadline work, in blocks no longer than each task allows
   for (const n of fc.days.find((d) => d.date === date)?.needs || []) {
     const m = byId.get(n.missionId); if (!m) continue;
-    const tag = isToday ? fc.must[m.id]?.kind ?? (lateTag(s, fc, m.id) && 'caution') : lateTag(s, fc, m.id);
+    const tag = isToday ? fc.must[m.id]?.kind : lateTag(s, fc, m.id);
     // on a rest day, deadline work is only there because it's what saves a deadline even at his best pace: DANGER ZONE
     // (CAUTION work ranks above the floor; work that's on pace right below it)
     const row = n.row === 5 ? R.ahead : tag === 'final' ? R.final : tag === 'danger' || sab ? R.danger : tag === 'caution' ? R.deadline : R.pace;
@@ -152,7 +141,8 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
     if (isDl) {
       // today, work for a DANGER ZONE deadline also stands by at its rank, to fill any time the planned work couldn't use
       // (e.g. a 90-min practice test with only an hour free); what doesn't fit goes on to fill the day like other extras
-      if (isToday && (lateTag(s, fc, m.id) === 'danger' || fc.must[m.id]?.kind === 'danger' || fc.must[m.id]?.kind === 'final')) {
+      // (a steady deadline keeps to its even share)
+      if (isToday && !s.objectives.find((o) => o.id === m.objectiveId)?.steady && (lateTag(s, fc, m.id) === 'danger' || fc.must[m.id]?.kind === 'danger' || fc.must[m.id]?.kind === 'final')) {
         const planned = needs.filter((x) => x.missionId === m.id).reduce((x, n) => x + n.units, 0);
         const room = Math.min(unitsLeftNow(m) - planned, Math.floor((m.dailyCapMin || 1e9) / unit(m)) - planned);
         for (let left = room, max = Math.max(1, m.maxBlockUnits || 1); left > 0; left -= max) { const u = Math.min(max, left); add(m, R.danger, u, u * unit(m)); }

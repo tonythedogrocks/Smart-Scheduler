@@ -246,6 +246,14 @@ export function forecast(s: State, now: number): Forecast {
     for (const id of o.dependsOn || []) { const p = s.objectives.find((y) => y.id === id); if (p && !p.done) { const v = landOf(x, p, seen); if (v === null) return null; d = Math.max(d, v); } }
     return d === -1e9 ? 0 : d; // nothing left to plan for it: on track
   };
+  // deadlines lined up one after another to the same date are one job: late together, and under the same warning
+  const lineOf = (o: Objective): Objective[] => {
+    const seen = new Set([o.id]);
+    for (let grew = true; grew;) { grew = false; for (const a of deadlineObjs) for (const b of nextOf.get(a.id) || []) if (seen.has(a.id) !== seen.has(b)) { const x = deadlineObjs.find((y) => y.id === (seen.has(a.id) ? b : a.id)); if (x && x.due === o.due) { seen.add(x.id); grew = true; } } }
+    return deadlineObjs.filter((x) => seen.has(x.id));
+  };
+  const lines = new Map(objs.map((o) => [o.id, deadlineObjs.includes(o) ? lineOf(o) : [o]]));
+  const lateLine = (x: Sim, o: Objective) => lines.get(o.id)!.some((y) => late(x, y));
   const late = (x: Sim, o: Objective) => { const d = landOf(x, o), due = diffDays(today, o.due!); return d === null ? due <= H : d > due; };
 
   // Rest days: used for deadline work only when that's what makes a deadline at his usual pace, and only as much as it takes
@@ -263,7 +271,7 @@ export function forecast(s: State, now: number): Forecast {
     } else setCap(0);
   }
   const real = simulate('real'), bestSim = simulate('best'), max = simulate('max');
-  for (const o of deadlineObjs) if (diffDays(today, o.due!) <= H && late(bestSim, o)) pushAll.add(o.id);
+  for (const o of deadlineObjs) if (!o.steady && diffDays(today, o.due!) <= H && late(bestSim, o)) pushAll.add(o.id); // (a steady one keeps its even pace, which already makes the date)
   let plan = simulate('plan');
   // today's plan leaves Off Duty alone; when a deadline can only still be made by using it today, the plan counts it too
   {
@@ -284,7 +292,7 @@ export function forecast(s: State, now: number): Forecast {
     if (diffDays(today, o.due) > H) continue;
     const dm = landOf(max, o);
     if (late(max, o)) warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: dm === null ? null : addDays(today, dm), kind: 'failure' });
-    else if (late(bestSim, o)) { const db = landOf(bestSim, o); warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: db === null ? null : addDays(today, db), kind: 'danger' }); }
+    else if (late(bestSim, o) || (late(real, o) && lateLine(bestSim, o))) { const db = landOf(bestSim, o); warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: db === null ? null : addDays(today, db), kind: 'danger' }); }
     else if (late(real, o)) warns.push({ objectiveId: o.id, title: o.title, due: o.due, lands: landing[o.id], kind: 'caution' });
   }
   // Today's deadline work. FINAL SHOT: skipped, the deadline is lost even giving everything from tomorrow (Off Duty too).
@@ -304,7 +312,7 @@ export function forecast(s: State, now: number): Forecast {
     const baseMax = after('max'), baseBest = after('best'), baseReal = after('real');
     for (const id of new Set(todayNeeds.map((n) => n.missionId))) {
       const o = deadlineObjs.find((x) => x.id === byId.get(id)?.objectiveId)!;
-      const obs = [o, ...objs.filter((x) => x.dependsOn?.includes(o.id))].filter((x) => x.due && diffDays(today, x.due) <= H);
+      const obs = [...new Set([...lines.get(o.id)!, ...objs.filter((x) => x.dependsOn?.includes(o.id))])].filter((x) => x.due && diffDays(today, x.due) <= H);
       const lostMax = after('max', id), lostBest = after('best', id), lostReal = after('real', id);
       const fin = obs.find((ob) => !late(baseMax, ob) && late(lostMax, ob));
       if (fin) { must[id] = { kind: 'final', title: fin.title }; continue; }
@@ -314,8 +322,8 @@ export function forecast(s: State, now: number): Forecast {
       if (ca) must[id] = { kind: 'caution', title: ca.title };
     }
   }
-  const lateIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(real, o)).map((o) => o.id);
-  const dangerIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && late(bestSim, o)).map((o) => o.id);
+  const lateIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && lateLine(real, o)).map((o) => o.id);
+  const dangerIds = objs.filter((o) => o.due && diffDays(today, o.due) <= H && lateLine(bestSim, o)).map((o) => o.id);
   const replan: Forecast['replan'] = (placed) => {
     const u = new Map(units0), dn = new Map(done0);
     placed.forEach((ns, t) => { for (const n of ns) if ((u.get(n.missionId) || 0) > 0) { u.set(n.missionId, Math.max(0, u.get(n.missionId)! - n.units)); if (!u.get(n.missionId)) dn.set(n.missionId, t); } });

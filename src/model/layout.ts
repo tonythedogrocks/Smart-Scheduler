@@ -450,7 +450,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
   };
   // regret: how much a task loses if it can't have its best time of day
   const regret = (n: Need) => { const m = byId.get(n.missionId)!; const r = openBuckets.map((b) => odds.rate(typeOf(m), b)).sort((a, b) => b - a); return (r[0] || 0) - (r[1] ?? 0); };
-  const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || regret(b) - regret(a));
+  const queue = [...needs].sort((a, b) => wt(b.row) + (byId.get(b.missionId)?.priority || 0) - wt(a.row) - (byId.get(a.missionId)?.priority || 0) || (a.ord || 0) - (b.ord || 0) || regret(b) - regret(a));
   for (const hold of holds) {
     const i = queue.findIndex((n) => n.missionId === hold.id), m = byId.get(hold.id)!, L = limits(m);
     const at = hold.at, end = at + (queue[i]?.min ?? 0);

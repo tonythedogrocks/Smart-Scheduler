@@ -4,6 +4,7 @@ import { forecast } from '../src/model/forecast';
 import { joinTouching, layoutDay, planSig, type PlanItem } from '../src/model/layout';
 import { fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
 import { addDays, fmtT } from '../src/model/time';
+import { ladderDue } from '../src/model/tasks';
 import type { State } from '../src/model/types';
 
 const at = (iso: string) => new Date(iso).getTime();
@@ -615,5 +616,25 @@ describe('living through a day', () => {
     expect(ids(low)).toEqual(['short', 'short', '', 'short', '', 'short', '']);
     const miss = mk(); miss.events = [{ id: 'w', title: 'Out', kind: 'event', date: week[2], start: 600, end: 1400, travel: 0 }] as any;
     expect(ids(miss)[6]).toBe('full');
+  });
+  it('a weekly list goes from the top down as far as the time allows, spread over the week', () => {
+    const mk = (busy?: [number, number]) => {
+      const s = fresh(), h = (id: string, minutes: number) => ({ id, objectiveId: 'o', title: id, kind: 'habit', energy: 'mental', minutes, minLevel: 1, timeBox: true, onLadder: true }) as any;
+      const st = (m: string, after?: number) => ({ m, ...(after ? { after } : {}) });
+      s.logs = []; s.days = {}; s.events = busy ? Array.from({ length: 7 }, (_, i) => ({ id: `e${i}`, title: 'Out', kind: 'event', date: addDays(MON, i), start: busy[0], end: busy[1], travel: 0 })) as any : [];
+      s.missions = [h('A', 60), h('B', 30), h('C', 45), h('X', 60)]; s.settings.dishDays = [];
+      s.objectives = [{ id: 'o', skillId: '', title: 'o', sub: '', status: '', target: '', ladder: { from: MON, lead: 'A', min: 3, aim: 7, target: 11, steps: [st('A'), st('B', 1), st('B', 1), st('A'), st('C'), st('B', 2), st('A'), st('C'), st('B', 3), st('C'), st('C'), st('X'), st('A')] } }];
+      return s;
+    };
+    const week = Array.from({ length: 7 }, (_, i) => addDays(MON, i)), ids = (s: State) => week.map((d) => tasks(plan(s, d)).map((x) => x.missionId!).sort().join(''));
+    const full = ids(mk()), all = full.join('');
+    expect(full.every((d) => new Set(d).size === d.length)).toBe(true); expect(full[6]).toBe('');
+    expect([...all].filter((x) => x === 'B').length).toBe(4); expect([...all].filter((x) => x === 'C').length).toBe(4);
+    expect(full.map((d) => d.includes('A')).slice(0, 5)).toEqual([true, false, true, false, true]); expect(full[0]).not.toContain('B'); expect(full[1]).toContain('B');
+    // one short gap a day: the follow-ups still come on later days than what they follow
+    const logs = (s: State, xs: [string, number][]) => { s.logs = xs.map(([m, i], k) => ({ id: `l${k}`, missionId: m, date: addDays(MON, i), start: at(addDays(MON, i) + 'T10:00'), end: at(addDays(MON, i) + 'T10:30'), plannedMin: 30, units: 1, done: true })); return s; };
+    const up = (xs: [string, number][]) => ladderDue(logs(mk(), xs), mk().objectives[0].ladder!, addDays(MON, 14), addDays(MON, 14)).some((x) => x.up);
+    const low: [string, number][] = [['A', 0], ['B', 1], ['B', 2]], next = low.map(([m, i]) => [m, i + 7] as [string, number]);
+    expect(up([...low, ...next])).toBe(true); expect(up([...low, ...next, ['A', 10]])).toBe(false);
   });
 });

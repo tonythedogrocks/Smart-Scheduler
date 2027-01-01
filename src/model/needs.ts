@@ -3,10 +3,10 @@ import { addDays, diffDays, weekStart } from './time';
 import { fixedBlocks, freeSlots, isRestDay } from './schedule';
 import { exerciseCeiling, exerciseMinWeek, factor, isExercise } from './learn';
 import type { Forecast, Must, Need } from './forecast';
-import { blocksOn, habitsDue, isBig, isFloor, lastDone, logMin, perWeekDue, standsFor, weeklyTarget } from './tasks';
+import { blocksOn, habitsDue, isBig, isFloor, ladderDue, lastDone, logMin, perWeekDue, standsFor, weeklyTarget } from './tasks';
 
 /** The ranking, most important first. */
-export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, big: 8, leisure: 9, ahead: 10, minor: 11, extra: 12 };
+export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, aimUp: 7.5, big: 8, list: 8.5, leisure: 9, ahead: 10, minor: 11, extra: 12 };
 const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 8, 2];
 export const wt = (row: number) => WEIGHT[row] ?? (WEIGHT[Math.floor(row)] + WEIGHT[Math.ceil(row)]) / 2;
 
@@ -108,6 +108,11 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
     else if (isFloor(m)) { if (m.core) add(m, coreAbove(m) ? R.core : R.coreLow, 1, unit(m)); else if (!sab) add(m, R.floor, 1, unit(m)); }
     else if (m.notFloor) add(m, R.due, 1, unit(m)); else if (!sab) add(m, R.minor, 1, unit(m));
   }
+  // weekly lists: as many blocks as the day has room for, in their order
+  for (const o of s.objectives) if (o.ladder) ladderDue(s, o.ladder, date, today, fc.laid, run?.missionId).forEach(({ id, up }, i) => {
+    const m = byId.get(id); if (!m || m.archived) return;
+    const had = needs.length; add(m, up ? R.aimUp : R.list, 1, unit(m)); if (needs.length > had) needs[had].ord = i + 1;
+  });
   // waits on a task that isn't finished, or whose waiting period (e.g. grading) hasn't run out by this date
   const waitsOnOpen = (m: Mission) => [...(m.after || []).map((a) => [a, 1] as const), ...(m.afterNoWait || []).map((a) => [a, 0] as const)].some(([a, w]) => {
     const p = byId.get(a); if (!p || p.archived || p.kind !== 'work') return false;

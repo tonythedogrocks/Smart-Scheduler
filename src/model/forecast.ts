@@ -5,7 +5,7 @@ import { exerciseCeiling, expectedBusy, factor, liveRun } from './learn';
 import { clamp, habitsDue, isBig, isFloor, lastDone, logMin, round5, weeklyTarget } from './tasks';
 
 /** One thing a day needs: a mission, how much of it, how important. */
-export interface Need { missionId: string; units: number; min: number; baseMin: number; row: number }
+export interface Need { missionId: string; units: number; min: number; baseMin: number; row: number; ord?: number }
 /** FINAL SHOT, DANGER ZONE or CAUTION. */
 export type Must = 'final' | 'danger' | 'caution';
 export interface Warn { objectiveId: string; title: string; due: string; lands: string | null; kind: 'failure' | 'danger' | 'caution' }

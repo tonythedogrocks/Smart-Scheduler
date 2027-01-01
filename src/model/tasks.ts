@@ -1,4 +1,4 @@
-import type { State, Mission } from './types';
+import type { Ladder, State, Mission } from './types';
 import { addDays, diffDays, weekStart, weekday } from './time';
 import { isRestDay } from './schedule';
 
@@ -50,7 +50,7 @@ export function habitsDue(s: State, date: string, last?: Map<string, string | nu
   return s.missions.filter((m) => {
     // looking back: something dropped since then still took its time on that day
     if (m.archived && !(past && m.archivedAt && date < m.archivedAt)) return false;
-    if (m.kind !== 'habit' || m.inMorning || m.atBedtime || m.addOnTo) return false;
+    if (m.kind !== 'habit' || m.inMorning || m.atBedtime || m.addOnTo || m.onLadder) return false;
     if ((m.notBefore && date < m.notBefore) || (m.notAfter && date > m.notAfter)) return false;
     // a stand-in is only due by itself when the task it stands in for isn't (the layout brings it in when that one doesn't fit)
     if (m.insteadOf && habitsDue({ ...s, missions: s.missions.filter((x) => x.id !== m.id && standsFor(m).includes(x.id)) }, date, last, past).length) return false;
@@ -79,6 +79,43 @@ export function perWeekDue(s: State, m: Mission, date: string, today: string, la
     if (before) count++;
   }
   return wants(date);
+}
+/** The blocks of a weekly list wanted on a date, in order, and whether each ranks above the big goals that week.
+ * `laid`: what the plan holds from `today` on; `running`: the task on the clock now. */
+export function ladderDue(s: State, l: Ladder, date: string, today: string, laid?: Set<string>[], running?: string): { id: string; up: boolean }[] {
+  const monday = (d: string) => addDays(d, -((weekday(d) + 6) % 7)), mon = monday(date), ids = [...new Set(l.steps.map((x) => x.m))];
+  const skip = (d: string, id: string) => !!s.days[d]?.skipped?.includes(id);
+  const logged = (id: string, a: string, b: string) => s.logs.filter((x) => x.missionId === id && x.done && x.date >= a && x.date < b).map((x) => x.date).sort();
+  const have = new Map(ids.map((id) => [id, [] as string[]]));
+  const isDone = (i: number) => have.get(l.steps[i].m)!.length >= l.steps.slice(0, i + 1).filter((x) => x.m === l.steps[i].m).length;
+  const pick = (d: string): number[] => {
+    if (d < l.from || isRestDay(s, d)) return [];
+    const out: number[] = [], used = new Set<string>(), lead = have.get(l.lead)!, yes = addDays(d, -1);
+    let after = 0; for (let x = addDays(d, 1); x < addDays(mon, 7); x = addDays(x, 1)) if (!isRestDay(s, x)) after++;
+    l.steps.forEach(({ m, after: n }, i) => {
+      if (isDone(i) || used.has(m) || have.get(m)!.includes(d) || skip(d, m)) return;
+      if (i >= l.target && l.steps.slice(0, l.target).some((_, k) => !isDone(k) && !out.includes(k))) return;
+      if (m === l.lead) { // not the day after another one while the days left can hold the rest spread out
+        const left = l.steps.slice(0, Math.max(l.target, i + 1)).filter((x, k) => x.m === m && !isDone(k)).length;
+        if ((lead.includes(yes) || logged(m, yes, d).length) && after >= 2 * left - 1) return;
+      }
+      // the first follow-up may also belong to a block late last week
+      if (n && !(lead[n - 1] < d) && !(n === 1 && logged(l.lead, addDays(mon, -3), mon).length)) return;
+      used.add(m); out.push(i);
+    });
+    return out;
+  };
+  for (let d = mon; d < date; d = addDays(d, 1)) {
+    const plan = d >= today ? laid?.[diffDays(today, d)] : undefined;
+    if (d >= today && !plan) { const steps = pick(d); for (const i of steps) have.get(l.steps[i].m)!.push(d); continue; }
+    for (const id of ids) have.get(id)!.push(...(plan ? (plan.has(id) ? [d] : []) : logged(id, d, addDays(d, 1))));
+  }
+  for (const id of ids) have.get(id)!.push(...logged(id, date, addDays(date, 1)), ...(running === id ? [date] : []));
+  // two minimum weeks in a row just behind: this week reaches further
+  const len = (id: string) => s.missions.find((m) => m.id === id)?.minutes || 0;
+  const low = (w: string) => w >= monday(l.from) && addDays(w, 6) < today && ids.reduce((a, id) => a + logged(id, w, addDays(w, 7)).length * len(id), 0) < l.steps.slice(0, l.min + 1).reduce((a, x) => a + len(x.m), 0);
+  const up = low(addDays(mon, -7)) && low(addDays(mon, -14));
+  return pick(date).map((i) => ({ id: l.steps[i].m, up: up && i < l.aim }));
 }
 /** How a task done in blocks is split today: the way he started it, or its first choice; and how many blocks are done or running. */
 export function blocksOn(s: State, m: Mission, date: string, running?: { missionId: string; plannedMin: number }): { began: number; ways: [number, number][] } {

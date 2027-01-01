@@ -3,11 +3,22 @@ export type Energy = 'physical' | 'mental' | 'social' | 'none';
 
 export interface Skill { id: string; title: string; sub: string; bg: string; fg: string }
 
+/** A week's blocks (Monday to Sunday, none on the rest day), most important first: at most one of each task a day. */
+export interface Ladder {
+  from: string;            // first day it's planned
+  steps: { m: string; after?: number }[]; // the task, and (a follow-up) which of the week's `lead` blocks has to be done on an earlier day
+  lead: string;            // the task kept on days apart from each other, when the week allows
+  min: number;             // steps in a minimum week
+  aim: number;             // after two minimum weeks in a row, the steps up to here rank above the big goals for a week
+  target: number;          // steps in a full week; the ones past it wait until these are done or planned
+}
+
 export interface Objective {
   t?: number; // last change, for sync
   id: string; skillId: string; title: string; sub: string; status: string; target: string;
   due?: string;            // real deadline (YYYY-MM-DD)
   steady?: boolean;        // spread evenly up to its due date, instead of catching up early when the usual pace falls short
+  ladder?: Ladder;         // a weekly list of blocks, done from the top down as far as the week's free time goes
   dependsOn?: string[];    // lands when these objectives land
   done?: boolean; doneAt?: string;
 }
@@ -59,6 +70,7 @@ export interface Mission {
   blocks?: [number, number][]; // habit done in several separate blocks a day, as far apart as they go: [how many, minutes each], in order of preference
   perWeek?: number;        // days a week it's done (Monday to Sunday, the rest day only to make up for a missed one); a stand-in counts the full task's days too
   addOnTo?: string[];      // a session he adds to a day himself, by a button on these tasks: comes after the first block of one of them
+  onLadder?: boolean;      // planned only from its objective's weekly list
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   timeBox?: boolean;       // its length is the goal itself: planned as set, never scaled from timers
   untilDone?: string;      // habit: only until this task is finished (e.g. review until the exam)

@@ -6,15 +6,26 @@ import type { Forecast, Must, Need } from './forecast';
 import { blocksOn, habitsDue, isBig, isFloor, ladderDue, lastDone, logMin, perWeekDue, standsFor, weeklyTarget } from './tasks';
 
 /** The ranking, most important first. */
-export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, aimUp: 7.5, big: 8, list: 8.5, minor: 9, ahead: 10, extra: 11 };
+export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, pace: 7.3, aimUp: 7.5, big: 8, list: 8.5, minor: 9, ahead: 10, extra: 11 };
 const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 2];
 export const wt = (row: number) => WEIGHT[row] ?? WEIGHT[Math.floor(row)] + (WEIGHT[Math.ceil(row)] - WEIGHT[Math.floor(row)]) * (row % 1);
+
+/** Whether a deadline that can only start after this work is done (directly or further down the line) misses at his usual pace. */
+function holdsUpLate(s: State, fc: Forecast, m: Mission): boolean {
+  const open = s.missions.filter((x) => !x.archived && x.kind === 'work' && !x.errand && (x.unitsLeft ?? 0) > 0), seen = new Set([m.objectiveId]);
+  for (let grew = true; grew;) {
+    grew = false;
+    const ids = new Set(open.filter((x) => seen.has(x.objectiveId)).map((x) => x.id));
+    for (const x of open) if (!seen.has(x.objectiveId) && [...(x.after || []), ...(x.afterNoWait || [])].some((a) => ids.has(a))) { seen.add(x.objectiveId); grew = true; }
+  }
+  return [...seen].some((id) => fc.lateIds.includes(id));
+}
 
 /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
 export function lateTag(s: State, fc: Forecast, id: string): Must | undefined {
   const m = s.missions.find((x) => x.id === id); if (!m || m.kind !== 'work' || m.errand) return undefined;
   const ids = [m.objectiveId, ...s.objectives.filter((o) => o.dependsOn?.includes(m.objectiveId)).map((o) => o.id)];
-  return ids.some((x) => fc.dangerIds.includes(x)) ? 'danger' : ids.some((x) => fc.lateIds.includes(x)) ? 'caution' : undefined;
+  return ids.some((x) => fc.dangerIds.includes(x)) ? 'danger' : ids.some((x) => fc.lateIds.includes(x)) || holdsUpLate(s, fc, m) ? 'caution' : undefined;
 }
 
 /** What a day needs, each with its place in the ranking (R), and what can fill the time left over. */
@@ -122,10 +133,10 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
   // deadline work, in blocks no longer than each task allows
   for (const n of fc.days.find((d) => d.date === date)?.needs || []) {
     const m = byId.get(n.missionId); if (!m) continue;
-    const tag = isToday ? fc.must[m.id]?.kind : lateTag(s, fc, m.id);
+    const tag = isToday ? fc.must[m.id]?.kind ?? (lateTag(s, fc, m.id) && 'caution') : lateTag(s, fc, m.id);
     // on a rest day, deadline work is only there because it's what saves a deadline even at his best pace: DANGER ZONE
-    // (CAUTION work ranks with the rest of the deadline work)
-    const row = n.row === 5 ? R.ahead : tag === 'final' ? R.final : tag === 'danger' || sab ? R.danger : R.deadline;
+    // (CAUTION work ranks above the floor; work that's on pace right below it)
+    const row = n.row === 5 ? R.ahead : tag === 'final' ? R.final : tag === 'danger' || sab ? R.danger : tag === 'caution' ? R.deadline : R.pace;
     if (sab && row > R.danger) continue;
     const per = n.min / n.units, max = Math.max(1, m.maxBlockUnits || n.units);
     for (let left = n.units; left > 0; left -= max) { const u = Math.min(max, left); add(m, row, u, u * per); }

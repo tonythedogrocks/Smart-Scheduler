@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { sample } from './fixture';
 import { forecast } from '../src/model/forecast';
+import { dayNeeds, R } from '../src/model/needs';
 import { joinTouching, layoutDay, planSig, type PlanItem } from '../src/model/layout';
 import { assumedWork, fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
 import { addDays, dateOf, fmtT, nowTs } from '../src/model/time';
@@ -310,9 +311,23 @@ describe('living through a day', () => {
     for (const x of learned.left) expect(x.start).toBeGreaterThanOrEqual(learned.due);
     const x = learned.left[0]; expect(x.end - x.start).toBeLessThan(x.baseMin!); // planned with the new, shorter length
   });
+  it('on-pace deadline work ranks below the floor and stops at its share; late work, and work a late deadline waits on, ranks above it', () => {
+    const go = (units: number, next = 0) => {
+      const s = fresh(); s.logs = []; s.days = {}; s.events = [];
+      const o = (id: string) => ({ id, skillId: '', title: id, sub: '', status: '', target: '', due: addDays(MON, 60), steady: true }), m = (id: string, left: number, more: object = {}) => ({ id, objectiveId: id, title: id, kind: 'work', energy: 'mental', minutes: 10, minLevel: 1, unitsLeft: left, unitsTotal: left, ...more }) as any;
+      s.objectives = [o('a'), ...(next ? [o('b')] : [])]; s.missions = [m('a', units), ...(next ? [m('b', next, { afterNoWait: ['a'] })] : [])];
+      const fc = forecast(s, NOW), rows = new Set(dayNeeds(s, fc, addDays(MON, 1)).needs.filter((n) => n.missionId === 'a' && n.row !== R.ahead).map((n) => n.row));
+      return { late: fc.lateIds, rows: [...rows], today: plan(s).filter((i) => i.missionId === 'a').reduce((x, i) => x + i.end - i.start, 0) };
+    };
+    const ok = go(60), behind = go(4000), line = go(60, 4000);
+    expect(ok.late).toEqual([]); expect(ok.rows).toEqual([R.pace]); expect(R.pace).toBeGreaterThan(R.floor);
+    expect(ok.today).toBeLessThan(120); // the rest of the day stays free
+    expect(behind.late).toEqual(['a']); expect(Math.max(...behind.rows)).toBeLessThan(R.floor);
+    expect(line.late).toEqual(['b']); expect(line.rows).toEqual([R.deadline]);
+  });
   it('time won by finishing early stays free even when it is the only free time left', () => {
     const at = (open?: [number, number]) => {
-      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; s.missions = [m]; m.unitsLeft = 20; delete m.after; s.logs = [];
+      const s = fresh(), m = s.missions.find((x) => x.id === 'exam-steps')!; s.missions = [m]; m.unitsLeft = 200; delete m.after; s.logs = [];
       s.events = [{ id: 'a', title: 'Out', kind: 'event', date: MON, start: 700, end: 1300, travel: 0 }] as any;
       s.days[MON] = { morningEnd: on(MON, 540), ...(open ? { open } : {}) };
       return layoutDay(s, forecast(s, on(MON, 600)), MON, on(MON, 600)).filter((x) => x.missionId && !x.done && x.start < 700);

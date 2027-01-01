@@ -30,7 +30,8 @@ export interface Forecast {
   laid?: Set<string>[];
 }
 
-const BUFFER = 7;
+/** Getting ahead aims to finish this many days before the date. */
+const BUFFER = 3;
 /** How much less a day is counted on for each day it's further off (until his own data says otherwise). */
 const DAY_KEEP = 0.97;
 

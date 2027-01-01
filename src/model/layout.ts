@@ -11,8 +11,8 @@ import { blocksOn, describeUnits, detailOf, habitsDue, isBig, isFloor, logMin, n
  * How a day gets planned. No levels: the whole free day is filled, most important work first.
  *
  * What (the ranking):
- *   see R below: FINAL SHOT, due today, fitness, core floor, DANGER ZONE, deadline work, the rest of the floor,
- *   big goals up to their weekly targets, weekly lists, smaller goals, getting ahead, anything beyond targets.
+ *   see R in needs.ts: FINAL SHOT, due today, fitness, core floor, DANGER ZONE, CAUTION, the rest of the floor, deadline work
+ *   that's on pace, big goals up to their weekly targets, weekly lists, smaller goals, getting ahead, anything beyond targets.
  * How much he really gets done (learned from what he marks) paces the deadlines and drives the warnings.
  * When: each task goes where tasks like it most often get done (time of day x energy type), the most important first.
  */
@@ -555,6 +555,8 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
         if (unplaced.has(m.id) || (m.skipOn || []).includes(date) || s.days[date]?.skipped?.includes(m.id)) continue;
         // getting further ahead on a deadline only happens on the day itself (later days would repeat it)
         if (!isToday && m.kind === 'work' && !isBig(m)) continue;
+        // and work that's on pace stops at its share (finishing a few days early): only a late deadline takes all the time left
+        if (m.kind === 'work' && !isBig(m) && !m.errand && s.objectives.find((o) => o.id === m.objectiveId)?.due && !fc.must[m.id] && !lateTag(s, fc, m.id)) continue;
         const have = items.filter((i) => i.missionId === m.id && !i.done).reduce((a, i) => a + (i.end - i.start), 0) + s.logs.filter((l) => l.missionId === m.id && l.date === date && l.end > 0).reduce((a, l) => a + logMin(l), 0);
         const room = capOf(m) - have;
         const u1 = unit(m);

@@ -76,7 +76,7 @@ let nightMemo = new WeakMap<State, { at: number; up: Map<string, number>; nights
 /**
  * Nights planned with `settings.nights`: the alarm is as late as the day allows, eased toward early days before and after
  * them. Getting home late moves the alarm later when the day allows it; sleep still lost is made up over the next 4 nights
- * (15 minutes a night for each hour).
+ * (15 minutes a night for each hour), less any extra sleep since. The next alarm follows the planned one, not when he got up.
  */
 export function nightBefore(s: State, date: string): Night | null {
   const c = s.settings.nights; if (!c || date < c.from) return null;
@@ -98,6 +98,12 @@ export function nightBefore(s: State, date: string): Night | null {
     if (first > alarm - around - more) alarm = Math.max(alarm, Math.min(up(days[i]), first + around + more));
     const inBed = Math.min(alarm, Math.max(first, alarm - around - more));
     lost.push(owed(days[i]) ?? Math.max(0, inBed + around - alarm)); // what he really slept, when known
+    // extra sleep (past the plan, or naps) comes off what's still owed, so the nights left to make it up get shorter; owing nothing, it changes nothing
+    const rec = s.days[days[i]], extra = Math.max(0, (rec?.slept ?? 0) - c.need - more) + (rec?.nap ?? 0);
+    if (extra) {
+      const n = lost.length, still = [0, 1, 2, 3].reduce((x, k) => x + lost[n - 1 - k] * (1 - k / 4), 0), left = still > extra ? 1 - extra / still : 0;
+      for (let k = 0; k < 4; k++) lost[n - 1 - k] *= left;
+    }
     prev = alarm; out = { alarm, inBed: 1440 + inBed };
   }
   memo.nights.set(date, out);

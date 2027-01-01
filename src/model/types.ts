@@ -130,6 +130,7 @@ export interface DayRec {
   offDutyMin?: number;     // this day only: length of Off Duty (0 = none)
   alarm?: number;          // this morning's alarm, set by hand: the nights around it ease toward it (minutes from midnight)
   slept?: number;          // minutes actually asleep the night that ended this morning, when known
+  nap?: number;            // minutes napped this day
   sleepShift?: number;     // tonight's bedtime (and tomorrow's wake-up) moved this many minutes later
   bedFrom?: number;        // this day only: the bedtime routine waits until this time (minutes from midnight)
   sleepShiftFor?: string;  // what it was moved for

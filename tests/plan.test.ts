@@ -392,6 +392,16 @@ describe('living through a day', () => {
       const r = go([]); r.days[D(20)] = { slept: 430 }; // 1 h short, in the middle
       expect([18, 19, 20, 21, 22, 23, 24].map((d) => len(r, d))).toEqual([540, 540, 555, 555, 555, 555, 540]);
     });
+    it('extra sleep comes off what is still owed and shortens the nights left; owing nothing, it changes nothing', () => {
+      const len = (s: any, d: number) => { const x = fixedBlocks(s, D(d)).find((y) => y.key === 'f:sleep')!; return x.end - x.start; };
+      const mk = (days: Record<number, object>) => { const s = go([]); for (const [d, v] of Object.entries(days)) s.days[D(Number(d))] = v; return [20, 21, 22, 23, 24].map((d) => len(s, d)); };
+      expect(mk({ 20: { slept: 370 } })).toEqual([570, 570, 570, 570, 540]); // 2 h short
+      expect(mk({ 20: { slept: 370, nap: 60 } })).toEqual([555, 555, 555, 555, 540]); // half of it napped back that day
+      expect(mk({ 20: { slept: 370 }, 21: { slept: 490 + 30 + 45 } })).toEqual([570, 555, 555, 555, 540]); // 45 min past a night that already made up 30
+      expect(mk({ 20: { slept: 370 }, 21: { nap: 200 } })).toEqual([570, 540, 540, 540, 540]); // all paid back
+      expect(mk({ 20: { slept: 620, nap: 90 } })).toEqual([540, 540, 540, 540, 540]); // nothing owed
+      const s = go([]), u = up(s, 20, 24); s.days[D(20)] = { slept: 620 }; s.updatedAt += 1; expect(up(s, 20, 24)).toEqual(u); // the alarms don't move
+    });
     it('the evening: the routine right after dinner and dishes, once home for good', () => {
       const x = { routine: 15 };
       const at = (s: any, d: number) => { const b = fixedBlocks(s, D(d)), f = (k: string) => b.find((y) => y.key === k); return { din: f('f:dinner')!, dish: f('f:dishes2'), bed: f('f:bed')!, sleep: f('f:sleep')!, off: b.filter((y) => y.kind === 'offduty') }; };

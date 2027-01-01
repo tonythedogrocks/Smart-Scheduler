@@ -31,6 +31,7 @@ export interface Mission {
   minutes: number;         // habit: session; work: minutes per unit; practice: block
   minLevel: Level;
   everyDays?: number;      // habit cadence
+  weekFrom?: number;       // with everyDays 7: once a week, ideally on this weekday; a late one doesn't move the next
   unitsLeft?: number; unitsTotal?: number; unitName?: string;
   labels?: string[];       // work: what each unit is, in order, as "Group|item" (e.g. "Chapter 2|lesson 3")
   afterNoWait?: string[];  // unlocks when these are done, without waiting out their clocks

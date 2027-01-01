@@ -637,4 +637,12 @@ describe('living through a day', () => {
     const low: [string, number][] = [['A', 0], ['B', 1], ['B', 2]], next = low.map(([m, i]) => [m, i + 7] as [string, number]);
     expect(up([...low, ...next])).toBe(true); expect(up([...low, ...next, ['A', 10]])).toBe(false);
   });
+  it('a once-a-week task aims for its weekday, moves on when that day is full, and returns to it', () => {
+    const SAT = '2026-11-14', s = fresh(); s.logs = []; s.days = {}; s.settings.dishDays = []; s.objectives = [];
+    s.missions = [{ id: 'wk', objectiveId: '', title: 'Weekly', kind: 'habit', energy: 'none', minutes: 60, minLevel: 1, timeBox: true, notFloor: true, everyDays: 7, weekFrom: 6, notBefore: SAT }] as any;
+    const on = (st: State, n = 11) => Array.from({ length: n }, (_, i) => addDays(SAT, i)).filter((d) => tasks(plan(st, d, at(SAT + 'T07:00'))).some((x) => x.missionId === 'wk'));
+    s.events = []; expect(on(s)).toEqual([SAT, addDays(SAT, 7)]);
+    const full = structuredClone(s); full.updatedAt++; full.events = [{ id: 'e', title: 'Out', kind: 'event', date: SAT, start: 540, end: 1400, travel: 0 }] as any;
+    expect(on(full)).toEqual([addDays(SAT, 1), addDays(SAT, 7)]);
+  });
 });

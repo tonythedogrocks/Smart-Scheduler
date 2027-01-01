@@ -70,6 +70,7 @@ export interface Mission {
   blocks?: [number, number][]; // habit done in several separate blocks a day, as far apart as they go: [how many, minutes each], in order of preference
   perWeek?: number;        // days a week it's done (Monday to Sunday, the rest day only to make up for a missed one); a stand-in counts the full task's days too
   addOnTo?: string[];      // a session he adds to a day himself, by a button on these tasks: comes after the first block of one of them
+  rank?: number;           // practice with its own place in the ranking (between the numbers of R), up to its weekly time and no more
   onLadder?: boolean;      // planned only from its objective's weekly list
   minMinutes?: number;     // can run shorter, down to this, when the full length doesn't fit
   timeBox?: boolean;       // its length is the goal itself: planned as set, never scaled from timers
@@ -162,6 +163,7 @@ export interface Nights {
 }
 
 export interface Settings {
+  work?: { hours: number; from: string; travel: number; known?: string[] }; // hours of work a week to assume from a date on (travel: minutes on each such day): what the entered shifts don't cover is held on later days; `known`: Mondays of weeks whose shifts are all in
   nights?: Nights;          // when set, it replaces wake, bedPrep and sleepMin
   wake: number; morningMin: number; bedPrep: number; offDutyMin: number;
   bedPrepMin?: number;      // getting ready for bed, before lights out (default 50)

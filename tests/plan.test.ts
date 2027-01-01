@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { sample } from './fixture';
 import { forecast } from '../src/model/forecast';
 import { joinTouching, layoutDay, planSig, type PlanItem } from '../src/model/layout';
-import { fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
-import { addDays, fmtT } from '../src/model/time';
+import { assumedWork, fixedBlocks, wakeFor, bedPrepFor } from '../src/model/schedule';
+import { addDays, dateOf, fmtT, nowTs } from '../src/model/time';
 import { ladderDue } from '../src/model/tasks';
 import type { State } from '../src/model/types';
 
@@ -644,5 +644,16 @@ describe('living through a day', () => {
     s.events = []; expect(on(s)).toEqual([SAT, addDays(SAT, 7)]);
     const full = structuredClone(s); full.updatedAt++; full.events = [{ id: 'e', title: 'Out', kind: 'event', date: SAT, start: 540, end: 1400, travel: 0 }] as any;
     expect(on(full)).toEqual([addDays(SAT, 1), addDays(SAT, 7)]);
+  });
+  it('assumed weekly work fills what the entered shifts leave, on later days only, without moving the alarm', () => {
+    const base = nowTs(), day = (i: number) => addDays(dateOf(base), i), s = fresh(); s.logs = []; s.days = {}; s.events = [];
+    let mon = day(7); while (new Date(mon + 'T12:00').getDay() !== 1) mon = addDays(mon, 1);
+    const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), held = (x: State) => week.map((d) => assumedWork(x, d)), wake = week.map((d) => wakeFor(s, d));
+    s.settings.work = { hours: 30, from: day(0), travel: 40 };
+    expect(held(s)).toEqual([340, 340, 340, 340, 340, 340, 0]); expect(assumedWork(s, day(0))).toBe(0); expect(week.map((d) => wakeFor(s, d))).toEqual(wake);
+    s.events = [{ id: 'a', title: 'Shift', kind: 'shift', date: week[1], start: 600, end: 720, travel: 0 }, { id: 'b', title: 'Shift', kind: 'shift', date: week[6], start: 600, end: 960, travel: 0 }] as any;
+    expect(held(s).reduce((a, b) => a + Math.max(0, b - 40), 0)).toBe(22 * 60); expect(held(s)[1]).toBe(160);
+    expect(fixedBlocks(s, week[0]).filter((b) => b.key.startsWith('f:work')).reduce((a, b) => a + b.end - b.start, 0)).toBe(held(s)[0]);
+    s.settings.work.known = [mon]; expect(held(s).every((x) => !x)).toBe(true);
   });
 });

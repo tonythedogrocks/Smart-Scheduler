@@ -8,7 +8,7 @@ import { blocksOn, habitsDue, isBig, isFloor, ladderDue, lastDone, logMin, perWe
 /** The ranking, most important first. */
 export const R = { final: 1, due: 2, fit: 3, core: 4, danger: 5, coreLow: 5.5, deadline: 6, floor: 7, aimUp: 7.5, big: 8, list: 8.5, minor: 9, ahead: 10, extra: 11 };
 const WEIGHT = [0, 100, 95, 92, 90, 80, 60, 50, 30, 20, 15, 2];
-export const wt = (row: number) => WEIGHT[row] ?? (WEIGHT[Math.floor(row)] + WEIGHT[Math.ceil(row)]) / 2;
+export const wt = (row: number) => WEIGHT[row] ?? WEIGHT[Math.floor(row)] + (WEIGHT[Math.ceil(row)] - WEIGHT[Math.floor(row)]) * (row % 1);
 
 /** Work for a deadline that misses at his usual pace (or one that depends on it): DANGER ZONE, wherever it lands. */
 export function lateTag(s: State, fc: Forecast, id: string): Must | undefined {
@@ -171,10 +171,10 @@ export function dayNeeds(s: State, fc: Forecast, date: string, run?: Running) {
     if (min >= Math.min(15, u1) * 0.6) {
       const units = m.kind === 'work' ? Math.max(1, Math.round(min / u1)) : 1;
       const len = m.kind === 'work' ? units * u1 : Math.max(Math.min(u1, capOf(m)), Math.round(min / 5) * 5);
-      if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, 1, len / n); }
-      else add(m, m.fitness ? R.fit : isBig(m) ? R.big : R.minor, units, len + 2 * (m.travel || 0));
+      if (m.kind !== 'work' && m.sessionMax && len > m.sessionMax) { const n = Math.ceil(len / m.sessionMax); for (let i = 0; i < n; i++) add(m, m.rank ?? (m.fitness ? R.fit : isBig(m) ? R.big : R.minor), 1, len / n); }
+      else add(m, m.rank ?? (m.fitness ? R.fit : isBig(m) ? R.big : R.minor), units, len + 2 * (m.travel || 0));
     }
-    if (!isExercise(m) && !m.sessions) extra.push(m);
+    if (!isExercise(m) && !m.sessions && !m.rank) extra.push(m);
   }
 
   return { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue };

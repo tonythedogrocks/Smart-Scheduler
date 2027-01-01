@@ -1,5 +1,5 @@
 import type { State, Evt, Mission } from './types';
-import { addDays, dateOf, fmtDur, fmtT, minsOf, parseD, weekday } from './time';
+import { addDays, dateOf, fmtDur, fmtT, minsOf, parseD, weekday, nowTs } from './time';
 import { cookMinutes } from './learn';
 
 export interface Block {
@@ -328,7 +328,42 @@ function dayBlocks(s: State, date: string, home = tripsHome(s, date)): Block[] {
   if (!night) out.push({ key: 'f:bed', start: prep, end: inBed, title: 'Bedtime routine', detail, kind: 'routine', blocking: true });
   if (night) out.push({ key: 'f:sleep', start: inBed, end: 1440 + night.alarm, title: 'In bed', sub: `Alarm ${fmtT(night.alarm)}`, kind: 'sleep', blocking: true });
   else out.push({ key: 'f:sleep', start: inBed, end: inBed + sleepLen, title: 'Asleep', sub: `${Math.round(sleepLen / 6) / 10} h`, kind: 'sleep', blocking: true });
+  holdWork(s, date, out);
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** Minutes of work to assume on a later day: the week's hours the entered shifts don't cover, spread so its working days come out even. */
+export function assumedWork(s: State, date: string): number {
+  if (!s.settings.work || date < s.settings.work.from) return 0;
+  let had = workOf.get(s); if (!had || had.at !== s.updatedAt) workOf.set(s, had = { at: s.updatedAt, min: new Map() });
+  const k = `${date}|${dateOf(nowTs())}|${JSON.stringify(s.settings.work)}|${s.events.length}`; let v = had.min.get(k);
+  if (v === undefined) had.min.set(k, v = workToAssume(s, date));
+  return v;
+}
+const workOf = new WeakMap<State, { at: number; min: Map<string, number> }>();
+function workToAssume(s: State, date: string): number {
+  const w = s.settings.work, mon = addDays(date, -((weekday(date) + 6) % 7));
+  if (!w || date < w.from || date <= dateOf(nowTs()) || isRestDay(s, date) || w.known?.includes(mon)) return 0;
+  const shifts = (d: string) => eventsOn(s, d).filter((e) => e.kind === 'shift').reduce((a, e) => a + e.end - e.start, 0);
+  const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), got = new Map(week.map((d) => [d, shifts(d)]));
+  let left = w.hours * 60 - [...got.values()].reduce((a, b) => a + b, 0); if (left <= 0) return 0;
+  const days = week.filter((d) => !isRestDay(s, d)).sort((a, b) => got.get(a)! - got.get(b)!);
+  let level = 0;
+  for (let n = 1; n <= days.length; n++) { // the level the emptiest n days are filled up to
+    level = (left + days.slice(0, n).reduce((a, d) => a + got.get(d)!, 0)) / n;
+    if (n === days.length || level <= got.get(days[n])!) break;
+  }
+  const min = Math.round((level - got.get(date)!) / 5) * 5;
+  return min > 0 ? min + w.travel : 0;
+}
+/** That work on the clock: the day's first free time, around its meals and plans. */
+function holdWork(s: State, date: string, out: Block[]) {
+  let left = assumedWork(s, date), n = 0;
+  if (left) for (const [a, b] of freeSlots([...out].sort((x, y) => x.start - y.start || x.end - y.end), 0)) {
+    const len = Math.min(left, b - a); if (len < 15) continue;
+    out.push({ key: `f:work:${n++}`, start: a, end: a + len, title: 'Work (assumed)', sub: 'Shifts not entered yet · travel included', kind: 'event', blocking: true });
+    if ((left -= len) < 15) break;
+  }
 }
 
 /** Tasks folded into the morning routine on their days: every `everyDays` days from their start date. */

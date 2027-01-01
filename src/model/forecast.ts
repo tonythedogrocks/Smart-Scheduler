@@ -1,6 +1,6 @@
 import type { State, Mission, Objective } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekday } from './time';
-import { eventsOn, fixedBlocks, freeSlots, holidayName, isRestDay } from './schedule';
+import { assumedWork, eventsOn, fixedBlocks, freeSlots, holidayName, isRestDay } from './schedule';
 import { exerciseCeiling, expectedBusy, factor, liveRun } from './learn';
 import { clamp, habitsDue, isBig, isFloor, lastDone, logMin, round5, weeklyTarget } from './tasks';
 
@@ -128,7 +128,7 @@ export function forecast(s: State, now: number): Forecast {
     // later days: plans that usually come up that weekday, and holidays at half
     let hold = 0;
     if (t >= 1) {
-      const known = eventsOn(s, date).filter((e) => e.date).reduce((a, e) => a + (e.end - e.start) + e.travel + (e.travelBack ?? e.travel), 0);
+      const known = eventsOn(s, date).filter((e) => e.date).reduce((a, e) => a + (e.end - e.start) + e.travel + (e.travelBack ?? e.travel), 0) + assumedWork(s, date);
       hold = Math.max(0, expectedBusy(s, today, weekday(date)) - known);
       if (holidayName(date) && !eventsOn(s, date).some((e) => e.date)) hold = Math.max(hold, free / 2);
     }

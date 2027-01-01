@@ -1,4 +1,4 @@
-import type { State, Mission, Evt } from './types';
+import type { State, Mission, Evt, Running } from './types';
 import { addDays, dateOf, diffDays, minsOf, weekday, weekStart } from './time';
 import { bedPrepFor, eatingNow, eventsOn, fixedBlocks, freeSlots, isRestDay, isTrip, nightBefore, tripsHome, sunTimes, wakeFor, type Block } from './schedule';
 import { bucketOf, DELAY_KEEP, factor, isExercise, liveRun, realMisses, successOdds } from './learn';
@@ -115,6 +115,15 @@ function layoutOn(s: State, fc: Forecast, date: string, now: number): DayPlan {
 }
 
 let wholeMemo = new Map<string, PlanItem[]>(), wholeOf: State | null = null;
+/** What a day needs, worked out once for all the arrangements tried on it (each gets its own copy). */
+const needsMemo = new WeakMap<Forecast, { s: State; at: number; k: string; v: ReturnType<typeof dayNeeds> }>();
+function needsOn(s: State, fc: Forecast, date: string, run?: Running): ReturnType<typeof dayNeeds> {
+  const k = `${date}|${run ? `${run.missionId}|${run.startedAt}|${run.units}` : ''}`;
+  let had = needsMemo.get(fc);
+  if (!had || had.s !== s || had.at !== s.updatedAt || had.k !== k) needsMemo.set(fc, had = { s, at: s.updatedAt, k, v: dayNeeds(s, fc, date, run) });
+  return { ...had.v, needs: [...had.v.needs], extra: [...had.v.extra], pre: new Map(had.v.pre) };
+}
+
 /** A copy of a plan, with what it noted about tasks that didn't fit. */
 const clone = (p: PlanItem[]) => Object.assign(p.map((i) => ({ ...i })), { missing: (p as any).missing });
 
@@ -130,7 +139,7 @@ function layoutWhole(s: State, fc: Forecast, date: string, now: number, home?: n
   if (s.updatedAt >= 0 && wholeOf !== s) { wholeOf = s; wholeMemo = new Map(); }
   const k = `${s.updatedAt}|${date}|${fc.today}|${date === fc.today ? round5(minsOf(now)) : ''}|${home ?? ''}`, known = s.updatedAt >= 0 ? wholeMemo.get(k) : undefined;
   if (known) return clone(known);
-  const { needs } = dayNeeds(s, fc, date, date === fc.today ? liveRun(s, now) : undefined);
+  const { needs } = needsOn(s, fc, date, date === fc.today ? liveRun(s, now) : undefined);
   const rowOf = (id: string) => Math.min(R.extra, ...needs.filter((n) => n.missionId === id).map((n) => n.row), ...(s.missions.some((m) => m.id === id && m.kind === 'chore') ? [R.due] : []));
   const mins = (items: PlanItem[]) => { const t = new Map<string, number>(); for (const i of items) if (i.missionId && !i.done) t.set(i.missionId, (t.get(i.missionId) || 0) + i.end - i.start); return t; };
   const holds: { id: string; at: number }[] = []; // times set first
@@ -296,7 +305,7 @@ function layoutCore(s: State, fc: Forecast, date: string, now: number, holds: { 
   }
 
   const sab = isRestDay(s, date);
-  const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = dayNeeds(s, fc, date, run);
+  const { needs, extra, pre, exCap, unit, unitsLeftNow, capOf, sessionDue } = needsOn(s, fc, date, run);
   for (const m of also) needs.push({ missionId: m.id, units: 1, min: Math.round(unit(m)), baseMin: m.minutes, row: m.bigGoal ? R.big : m.core ? R.core : R.floor });
 
   // sessions he added to the day himself: they rank with the task they go with, and come after its first block
